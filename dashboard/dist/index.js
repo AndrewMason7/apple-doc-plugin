@@ -30,23 +30,48 @@
 		return n.toLocaleString();
 	}
 
+	function getSafeAppleDocsUrl(raw) {
+		if (typeof raw !== 'string' || !raw.trim()) return null;
+		try {
+			var parsed = new URL(raw);
+			if (
+				parsed.protocol === 'https:' &&
+				parsed.hostname === 'developer.apple.com'
+			) {
+				return parsed.href;
+			}
+		} catch (_err) {
+			return null;
+		}
+		return null;
+	}
+
 	function ResultRow(result) {
+		var safeUrl = getSafeAppleDocsUrl(result && result.webUrl);
+		var titleEl = safeUrl
+			? React.createElement(
+					'a',
+					{
+						href: safeUrl,
+						target: '_blank',
+						rel: 'noreferrer noopener',
+						className: 'text-sm font-medium hover:underline',
+					},
+					result.title,
+				)
+			: React.createElement(
+					'span',
+					{ className: 'text-sm font-medium' },
+					result.title,
+				);
+
 		return React.createElement(
 			'div',
 			{ key: result.id, className: 'border-b border-border pb-2 last:border-b-0 last:pb-0' },
 			React.createElement(
 				'div',
 				{ className: 'flex flex-wrap items-center gap-2' },
-				React.createElement(
-					'a',
-					{
-						href: result.webUrl,
-						target: '_blank',
-						rel: 'noreferrer noopener',
-						className: 'text-sm font-medium hover:underline',
-					},
-					result.title,
-				),
+				titleEl,
 				result.framework
 					? React.createElement(Badge, { variant: 'secondary' }, result.framework)
 					: null,
@@ -69,6 +94,8 @@
 	}
 
 	function AppleDocsPage() {
+		var useRefHook = hooks.useRef || React.useRef;
+
 		var queryState = hooks.useState('');
 		var query = queryState[0];
 		var setQuery = queryState[1];
@@ -93,14 +120,22 @@
 		var meta = metaState[0];
 		var setMeta = metaState[1];
 
+		var mountedRef = useRefHook(true);
+		var reqIdRef = useRefHook(0);
+		var busyRef = useRefHook(false);
+
 		hooks.useEffect(function () {
+			mountedRef.current = true;
 			fetchJSON(API + '/status')
 				.then(function (data) {
-					setStats(data);
+					if (mountedRef.current) setStats(data);
 				})
 				.catch(function () {
-					setStats(null);
+					if (mountedRef.current) setStats(null);
 				});
+			return function () {
+				mountedRef.current = false;
+			};
 		}, []);
 
 		var runSearch = hooks.useCallback(
@@ -108,12 +143,17 @@
 				if (event && typeof event.preventDefault === 'function') {
 					event.preventDefault();
 				}
+				if (busyRef.current) return;
 				var q = (query || '').trim();
 				if (!q) return;
+				reqIdRef.current += 1;
+				var thisReqId = reqIdRef.current;
+				busyRef.current = true;
 				setBusy(true);
 				setError(null);
 				fetchJSON(API + '/search?q=' + encodeURIComponent(q) + '&limit=25')
 					.then(function (data) {
+						if (!mountedRef.current || reqIdRef.current !== thisReqId) return;
 						var rows = (data && data.results) || [];
 						setResults(rows);
 						setMeta({
@@ -123,12 +163,16 @@
 						});
 					})
 					.catch(function (err) {
+						if (!mountedRef.current || reqIdRef.current !== thisReqId) return;
 						setError(String((err && (err.message || err.detail)) || err));
 						setResults([]);
 						setMeta(null);
 					})
 					.then(function () {
-						setBusy(false);
+						if (reqIdRef.current === thisReqId) {
+							busyRef.current = false;
+							if (mountedRef.current) setBusy(false);
+						}
 					});
 			},
 			[query],
