@@ -80,17 +80,24 @@ const headers = {
 	referer: 'https://developer.apple.com/documentation',
 };
 
-async function fetchJson(url: string): Promise<any | null> {
-	try {
-		const res = await axios.get(url, { headers, timeout: 15000 });
-		return res.data;
-	} catch (err) {
-		console.error(
-			`Failed to fetch ${url}:`,
-			err instanceof Error ? err.message : err,
-		);
-		return null;
+async function fetchJson(url: string, retries = 2): Promise<any | null> {
+	for (let attempt = 0; attempt <= retries; attempt++) {
+		try {
+			const res = await axios.get(url, { headers, timeout: 20000 });
+			return res.data;
+		} catch (err) {
+			if (attempt < retries) {
+				await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+				continue;
+			}
+			console.error(
+				`Failed to fetch ${url}:`,
+				err instanceof Error ? err.message : err,
+			);
+			return null;
+		}
 	}
+	return null;
 }
 
 async function buildIndex() {
@@ -103,7 +110,7 @@ async function buildIndex() {
 	const db = new AppleDocsDB(dbPath);
 
 	const semantic = resolveEmbeddingProvider();
-	const canEmbed = semantic.isAvailable();
+	const canEmbed = !SKIP_EMBED && semantic.isAvailable();
 	if (canEmbed) {
 		console.error(
 			`✨ Mode: Hybrid (${semantic.id === 'local-gguf' ? 'Local EmbeddingGemma 2 GGUF' : 'Gemini'} detected, ${semantic.dimensions}-d vector embeddings enabled).`,

@@ -1,12 +1,13 @@
 import assert from 'node:assert';
 import test from 'node:test';
 import { AppleDocsDB } from '../../dist/server/db/database.js';
+import { ensureRuntimeDbSeeded } from '../../dist/server/db/db-path.js';
 import { buildSearchSymbolsHandler } from '../../dist/server/handlers/search-symbols.js';
 import { HybridSearchEngine } from '../../dist/server/services/search/hybrid-search.js';
 import { ServerState } from '../../dist/server/state.js';
 
 test('Observation framework integrity: no foreign symbols in Observation', async () => {
-	const db = new AppleDocsDB('hermes/data/apple-docs.db', { readonly: true });
+	const db = new AppleDocsDB(ensureRuntimeDbSeeded(), { readonly: true });
 
 	// Query foreign symbols currently tagged as 'Observation'
 	const row = db.db

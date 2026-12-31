@@ -7,15 +7,19 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 
 import {
+	CORPUS_MANIFEST_RELATIVE_PATH,
 	DEFAULT_DB_RELATIVE_PATH,
 	PROJECT_ROOT,
 	SEED_DB_RELATIVE_PATH,
 	ensureRuntimeDbSeeded,
 	isVirtualDbPath,
+	resolveCorpusManifestPath,
 	resolveDbPath,
 	resolveSeedDbPath,
 	safeEnsureRuntimeDbSeeded,
 } from '../../dist/server/db/db-path.js';
+import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 
 // The repository root, derived from this test file rather than from cwd: the
 // resolver must agree with the repo layout whatever directory the caller is in.
@@ -48,12 +52,21 @@ test('resolveSeedDbPath points to hermes/data/apple-docs.db while resolveDbPath 
 		path.join('hermes', 'data', 'apple-docs.db'),
 	);
 	assert.strictEqual(
+		CORPUS_MANIFEST_RELATIVE_PATH,
+		path.join('hermes', 'data', 'corpus.manifest.json'),
+	);
+	assert.strictEqual(
 		DEFAULT_DB_RELATIVE_PATH,
 		path.join('data', 'apple-docs.runtime.db'),
 	);
 	assert.ok(
+		fs.existsSync(resolveCorpusManifestPath()),
+		'the shipped plain-text corpus manifest must be found from resolveCorpusManifestPath()',
+	);
+	assert.strictEqual(
 		fs.existsSync(seed),
-		'the shipped seed index must be found from resolveSeedDbPath()',
+		false,
+		'no binary hermes/data/apple-docs.db should be tracked in git',
 	);
 });
 
@@ -259,6 +272,108 @@ test('safeEnsureRuntimeDbSeeded degrades gracefully to resolveDbPath when seed c
 			},
 		});
 		assert.strictEqual(res, path.join(dataDir, 'apple-docs.runtime.db'));
+	} finally {
+		fs.rmSync(tmpRoot, { recursive: true, force: true });
+	}
+});
+
+test('ensureRuntimeDbSeeded materializes from .jsonl.gz shards, verifies SHA-256, and preserves vectors when unchanged', () => {
+	const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'apple-docs-shards-'));
+	try {
+		const dataDir = path.join(tmpRoot, 'data');
+		const shardDir = path.join(tmpRoot, 'hermes', 'data');
+		fs.mkdirSync(dataDir, { recursive: true });
+		fs.mkdirSync(shardDir, { recursive: true });
+
+		const writeCorpus = (title, builtAt) => {
+			const line =
+				JSON.stringify([
+					'/documentation/swiftui/view',
+					'SwiftUI',
+					title,
+					'protocol',
+					'A type that represents part of your app user interface.',
+					'/documentation/swiftui/view',
+					'["iOS","macOS"]',
+					1,
+				]) + '\n';
+			const gz = gzipSync(Buffer.from(line, 'utf8'));
+			const sha = createHash('sha256').update(gz).digest('hex');
+			fs.writeFileSync(path.join(shardDir, 'symbols-01.jsonl.gz'), gz);
+			const corpusSha = createHash('sha256')
+				.update(`symbols-01.jsonl.gz:${sha}\n`)
+				.digest('hex');
+			fs.writeFileSync(
+				path.join(shardDir, 'corpus.manifest.json'),
+				JSON.stringify({
+					formatVersion: 1,
+					corpusSha256: corpusSha,
+					symbolCount: 1,
+					builtAt,
+					repairedAt: builtAt,
+					frameworks: ['SwiftUI'],
+					shards: [{ file: 'symbols-01.jsonl.gz', rows: 1, sha256: sha }],
+				}),
+			);
+		};
+
+		writeCorpus('View', '2026-12-31T00:00:00.000Z');
+		const runtimePath = ensureRuntimeDbSeeded({
+			env: {},
+			root: tmpRoot,
+			writableCheck: () => true,
+		});
+		assert.ok(fs.existsSync(runtimePath));
+
+		const db1 = new Database(runtimePath);
+		const row = db1
+			.prepare("SELECT title FROM symbols_fts WHERE symbols_fts MATCH 'View'")
+			.get();
+		assert.strictEqual(row.title, 'View');
+		// Insert a local semantic marker to prove an unchanged corpus skips rebuild
+		db1
+			.prepare(
+				'INSERT INTO semantic_items (id, framework, title, kind, summary, path, embedding) VALUES (?, ?, ?, ?, ?, ?, ?)',
+			)
+			.run(
+				'vec-1',
+				'SwiftUI',
+				'View',
+				'protocol',
+				'summary',
+				'/documentation/swiftui/view',
+				Buffer.alloc(16),
+			);
+		db1.close();
+
+		// Second call with identical corpusSha256 must preserve local semantic_items
+		ensureRuntimeDbSeeded({
+			env: {},
+			root: tmpRoot,
+			writableCheck: () => true,
+		});
+		const db2 = new Database(runtimePath, { readonly: true });
+		assert.strictEqual(
+			db2.prepare('SELECT COUNT(*) AS c FROM semantic_items').get().c,
+			1,
+		);
+		db2.close();
+
+		// Tampered shard fails closed on corpus refresh
+		writeCorpus('ViewV2', '2026-12-31T12:00:00.000Z');
+		fs.writeFileSync(
+			path.join(shardDir, 'symbols-01.jsonl.gz'),
+			Buffer.from('corrupt-bytes'),
+		);
+		assert.throws(
+			() =>
+				ensureRuntimeDbSeeded({
+					env: {},
+					root: tmpRoot,
+					writableCheck: () => true,
+				}),
+			/SHA-256 mismatch/,
+		);
 	} finally {
 		fs.rmSync(tmpRoot, { recursive: true, force: true });
 	}

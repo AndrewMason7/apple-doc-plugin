@@ -1,24 +1,26 @@
 import assert from 'node:assert';
 import test from 'node:test';
 import { AppleDocsDB } from '../../dist/server/db/database.js';
+import { ensureRuntimeDbSeeded } from '../../dist/server/db/db-path.js';
 import {
 	buildVersionHandler,
 	getIndexMetadata,
 } from '../../dist/server/handlers/version.js';
 
-test('getIndexMetadata returns real database counts and required keys for shipped db', () => {
-	const db = new AppleDocsDB('./hermes/data/apple-docs.db', { readonly: true });
+test('getIndexMetadata returns real database counts and required keys for materialized db', () => {
+	const db = new AppleDocsDB(ensureRuntimeDbSeeded(), { readonly: true });
 	const meta = getIndexMetadata({ db, client: {}, state: {} });
 
 	assert.ok(meta.version);
 	assert.ok(meta.serverName);
-	assert.ok(meta.dbPath.includes('apple-docs.db'));
+	assert.ok(meta.dbPath.includes('apple-docs'));
 	assert.strictEqual(typeof meta.symbolCount, 'number');
-	// Shipped database has ~95,899 symbols; assert real count, not hardcoded "100000+"
-	assert.ok(meta.symbolCount > 60000 && meta.symbolCount < 120000);
+	// Materialized iOS 27.4 database has 118,255 symbols; assert real count, not hardcoded stub
+	assert.ok(meta.symbolCount > 100000 && meta.symbolCount < 200000);
 	assert.ok(Array.isArray(meta.indexedFrameworks));
 	assert.ok(meta.indexedFrameworks.includes('SwiftUI'));
 	assert.ok(meta.indexedFrameworks.includes('UIKit'));
+	assert.ok(meta.indexedFrameworks.includes('FoundationModels'));
 	assert.ok(typeof meta.embeddingsPresent, 'boolean');
 	assert.ok(meta.builtAt);
 

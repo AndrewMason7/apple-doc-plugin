@@ -44,6 +44,20 @@ const CANONICAL_SLUGS: Record<string, string> = {
 	os: 'os',
 	darwin: 'Darwin',
 	dispatch: 'Dispatch',
+	foundationmodels: 'FoundationModels',
+	appintents: 'AppIntents',
+	activitykit: 'ActivityKit',
+	tipkit: 'TipKit',
+	charts: 'Charts',
+	network: 'Network',
+	coreml: 'CoreML',
+	metal: 'Metal',
+	testing: 'Testing',
+	photosui: 'PhotosUI',
+	translation: 'Translation',
+	imageplayground: 'ImagePlayground',
+	cxx: 'Cxx',
+	updates: 'Updates',
 };
 
 const DOCUMENTATION_SEGMENT = '/documentation/';

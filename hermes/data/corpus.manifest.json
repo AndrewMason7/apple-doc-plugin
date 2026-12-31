@@ -1,0 +1,91 @@
+{
+	"formatVersion": 1,
+	"schema": [
+		"id",
+		"framework",
+		"title",
+		"kind",
+		"abstract",
+		"path",
+		"platforms",
+		"is_primary_type"
+	],
+	"corpusSha256": "c39a01dd49578d4e98f7848463c5605c11b54471ce16971abfa4faa658ab49ed",
+	"symbolCount": 118255,
+	"builtAt": "2026-12-31T16:49:05.879Z",
+	"repairedAt": "2026-12-31T16:49:07.173Z",
+	"frameworks": [
+		"SwiftUI",
+		"UIKit",
+		"Foundation",
+		"SwiftData",
+		"Combine",
+		"AppKit",
+		"Observation",
+		"CoreLocation",
+		"StoreKit",
+		"WidgetKit",
+		"AuthenticationServices",
+		"LocalAuthentication",
+		"Security",
+		"AVFoundation",
+		"AVKit",
+		"UserNotifications",
+		"MapKit",
+		"RealityKit",
+		"Vision",
+		"CoreData",
+		"WebKit",
+		"FoundationModels",
+		"AppIntents",
+		"ActivityKit",
+		"TipKit",
+		"Charts",
+		"CryptoKit",
+		"Network",
+		"CloudKit",
+		"CoreML",
+		"Metal",
+		"Testing",
+		"PhotosUI",
+		"Translation",
+		"ImagePlayground"
+	],
+	"shards": [
+		{
+			"file": "symbols-01.jsonl.gz",
+			"rows": 24000,
+			"compressedBytes": 538735,
+			"uncompressedBytes": 6556285,
+			"sha256": "0fffe76b2679c66a04b98f723ec6bab664d71a486f345d7f78c3cbbf132bf145"
+		},
+		{
+			"file": "symbols-02.jsonl.gz",
+			"rows": 24000,
+			"compressedBytes": 560118,
+			"uncompressedBytes": 7237210,
+			"sha256": "899252730ee7704319863ec6674f860f32b7e2be1dee8e84b0f686f52813efe2"
+		},
+		{
+			"file": "symbols-03.jsonl.gz",
+			"rows": 24000,
+			"compressedBytes": 525472,
+			"uncompressedBytes": 6619294,
+			"sha256": "76ea4b8bd12bddec9d64ee08ffc7fef61c61c56a093cba638f853b8effd26f07"
+		},
+		{
+			"file": "symbols-04.jsonl.gz",
+			"rows": 24000,
+			"compressedBytes": 517117,
+			"uncompressedBytes": 6817709,
+			"sha256": "62ac3ca8a0ffb2ca7af30a8fd9da0cebebcd754cca642e4f0d6f28b5bbb6a961"
+		},
+		{
+			"file": "symbols-05.jsonl.gz",
+			"rows": 22255,
+			"compressedBytes": 706467,
+			"uncompressedBytes": 6842490,
+			"sha256": "7fc7e87c8e74bf5d4c09001c54bc46d8ef1c0fcd07d62a4caac821ba36115dda"
+		}
+	]
+}

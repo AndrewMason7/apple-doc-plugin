@@ -5,6 +5,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
+import { safeEnsureRuntimeDbSeeded } from '../src/server/db/db-path.js';
 import { LocalGemmaEmbeddingProvider } from '../src/server/services/search/local-gemma-provider.js';
 import { GeminiSemanticSearch } from '../src/server/services/search/semantic-search.js';
 import type { EmbeddingProvider } from '../src/server/services/search/embedding-provider.js';
@@ -166,7 +167,7 @@ async function runBenchmark() {
 		'========================================================================\n',
 	);
 
-	const db = new Database('hermes/data/apple-docs.db', { readonly: true });
+	const db = new Database(safeEnsureRuntimeDbSeeded(), { readonly: true });
 
 	// 1. Collect target symbols
 	const targetIds = new Set<string>();

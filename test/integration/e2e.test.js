@@ -1,20 +1,16 @@
 import assert from 'node:assert';
 import test from 'node:test';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { AppleDocsDB } from '../../dist/server/db/database.js';
+import { ensureRuntimeDbSeeded } from '../../dist/server/db/db-path.js';
 import { HybridSearchEngine } from '../../dist/server/services/search/hybrid-search.js';
 import { buildSearchSymbolsHandler } from '../../dist/server/handlers/search-symbols.js';
 import { ServerState } from '../../dist/server/state.js';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
 
 const headings = (text) =>
 	[...text.matchAll(/^### (.+)$/gm)].map((match) => match[1]);
 
 test('End-to-End: shipped index ranks exact names, suffix wildcards, and platforms', async () => {
-	const dbPath = join(__dirname, '../../hermes/data/apple-docs.db');
+	const dbPath = ensureRuntimeDbSeeded();
 	const db = new AppleDocsDB(dbPath, { readonly: true });
 	const searchEngine = new HybridSearchEngine(db, { apiKey: null });
 	const state = new ServerState();
@@ -101,7 +97,7 @@ test('End-to-End: shipped index ranks exact names, suffix wildcards, and platfor
 });
 
 test('End-to-End: get_documentation retrieves local symbols and formats cleanly', async () => {
-	const dbPath = join(__dirname, '../../hermes/data/apple-docs.db');
+	const dbPath = ensureRuntimeDbSeeded();
 	const db = new AppleDocsDB(dbPath, { readonly: true });
 	const state = new ServerState();
 	const { buildGetDocumentationHandler } =

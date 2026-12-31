@@ -206,7 +206,7 @@ test('MCP Resources: throws on unknown resource URI', async () => {
 	}
 });
 
-test('MCP Resources: apple-docs://frameworks lists all 21 core frameworks', async () => {
+test('MCP Resources: apple-docs://frameworks lists all 35 core frameworks', async () => {
 	const server = new Server(
 		{ name: 'apple-docs-resource-test', version: '1.0.0' },
 		{ capabilities: { resources: {} } },
@@ -227,9 +227,12 @@ test('MCP Resources: apple-docs://frameworks lists all 21 core frameworks', asyn
 			uri: 'apple-docs://frameworks',
 		});
 		const data = JSON.parse(readRes.contents[0].text);
-		assert.strictEqual(data.totalFrameworks, 21);
+		assert.strictEqual(data.totalFrameworks, 35);
 		const names = data.frameworks.map((f) => f.name);
 		assert.ok(names.includes('SwiftUI'));
+		assert.ok(names.includes('FoundationModels'));
+		assert.ok(names.includes('AppIntents'));
+		assert.ok(names.includes('Metal'));
 		assert.ok(names.includes('StoreKit'));
 		assert.ok(names.includes('AuthenticationServices'));
 		assert.ok(names.includes('Security'));

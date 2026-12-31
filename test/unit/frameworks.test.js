@@ -6,7 +6,7 @@ import { ServerState } from '../../dist/server/state.js';
 
 test('CORE_FRAMEWORKS is the single source of truth for indexed frameworks', () => {
 	assert.ok(Array.isArray(CORE_FRAMEWORKS));
-	assert.strictEqual(CORE_FRAMEWORKS.length, 21);
+	assert.strictEqual(CORE_FRAMEWORKS.length, 35);
 	const expected = [
 		'SwiftUI',
 		'UIKit',
@@ -29,6 +29,20 @@ test('CORE_FRAMEWORKS is the single source of truth for indexed frameworks', () 
 		'Vision',
 		'CoreData',
 		'WebKit',
+		'FoundationModels',
+		'AppIntents',
+		'ActivityKit',
+		'TipKit',
+		'Charts',
+		'CryptoKit',
+		'Network',
+		'CloudKit',
+		'CoreML',
+		'Metal',
+		'Testing',
+		'PhotosUI',
+		'Translation',
+		'ImagePlayground',
 	];
 	assert.deepStrictEqual([...CORE_FRAMEWORKS], expected);
 });
@@ -43,13 +57,16 @@ test('discover_technologies lists the indexed frameworks even when offline', asy
 	const state = new ServerState();
 	const handler = buildDiscoverHandler({ client: offlineClient, state });
 
-	const res = await handler({});
+	const res = await handler({ pageSize: 50 });
 	const text = res.content[0].text;
 	assert.ok(text.includes('Total indexed frameworks'));
-	assert.ok(text.includes('21'));
+	assert.ok(text.includes('35'));
 	assert.ok(text.includes('### SwiftUI'));
 	assert.ok(text.includes('### UIKit'));
 	assert.ok(text.includes('### Foundation'));
+	assert.ok(text.includes('### FoundationModels'));
+	assert.ok(text.includes('### AppIntents'));
+	assert.ok(text.includes('### Metal'));
 	assert.ok(text.includes('### StoreKit'));
 	assert.ok(text.includes('### WebKit'));
 	assert.ok(text.includes('Pass `framework: "<FrameworkName>"` directly'));
