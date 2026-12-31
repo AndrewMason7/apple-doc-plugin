@@ -1,7 +1,7 @@
 {
 	"name": "apple-doc-plugin",
 	"version": "1.1.0",
-	"description": "Offline Apple Developer Documentation suite & Hermes plugin: 95,899 symbols, React/Android-to-SwiftUI idiom RRF, compiler diagnostic grounding hook, and Desktop Studio",
+	"description": "Offline Apple Developer Documentation suite & Hermes plugin: 118,255 iOS 27.4 symbols across 49 frameworks, React/Android-to-SwiftUI idiom RRF, compiler diagnostic grounding hook, and Desktop Studio",
 	"main": "dist/index.js",
 	"type": "module",
 	"bin": {
@@ -9,8 +9,11 @@
 	},
 	"files": [
 		"dist/",
-		"hermes/data/apple-docs.db",
+		"hermes/data/corpus.manifest.json",
+		"hermes/data/symbols-*.jsonl.gz",
 		"assets/",
+		"!assets/*.db",
+		"!assets/*.db.gz",
 		"bin/",
 		"plugin.json",
 		"mcp_config.json",
@@ -43,6 +46,7 @@
 		"build": "npm run clean && npm run build:ts && npm run build:desktop",
 		"prepublishOnly": "npm run check && npm test",
 		"build:index": "tsx scripts/build-index.ts",
+		"export:corpus": "python3 scripts/export-corpus.py",
 		"build:desktop": "node scripts/bundle-desktop.js && prettier --write hermes/desktop/plugin.js",
 		"check:desktop": "git diff --exit-code hermes/desktop/plugin.js",
 		"repair-index": "tsx scripts/repair-index.ts",
@@ -57,6 +61,7 @@
 		"plugin:validate": "agy plugin validate .",
 		"plugin:install": "agy plugin install .",
 		"embed-index": "tsx scripts/embed-index.ts",
+		"embed-index:batch": "tsx scripts/embed-index.ts --batch-api",
 		"download-model": "tsx scripts/download-model.ts",
 		"download-vectors": "tsx scripts/download-vectors.ts",
 		"doctor": "tsx scripts/doctor.ts",

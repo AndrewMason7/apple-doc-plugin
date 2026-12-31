@@ -110,7 +110,7 @@ export async function exportVectors(
 		} catch {}
 	}
 
-	const exportDb = new AppleDocsDB(tempExportDb);
+	const exportDb = new AppleDocsDB(tempExportDb, { skipVec: true });
 	const frameworksSet = new Set<string>();
 
 	try {

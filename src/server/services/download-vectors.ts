@@ -40,7 +40,7 @@ export const VECTOR_ARTIFACT_GZIP_NAME = `${VECTOR_ARTIFACT_NAME}.gz`;
  * vector layer. Update this in the same commit that regenerates the artifact.
  */
 export const VECTOR_ARTIFACT_SHA256 =
-	'a149456a10616291676282a17aba250c49ac6c929a88c75c80481a31135ecb86';
+	'c5042610019092d01587d32fe73b0ca996841abe27cea98d65f4a414c625467d';
 
 export const DEFAULT_VECTORS_URL = '';
 

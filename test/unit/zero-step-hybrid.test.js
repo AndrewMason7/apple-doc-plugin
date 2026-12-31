@@ -11,6 +11,22 @@ import {
 	setAutoImportInFlightForTest,
 } from '../../dist/server/services/download-vectors.js';
 
+const EXPECTED_VECTOR_COUNT = (() => {
+	try {
+		const raw = fs.readFileSync(
+			path.resolve('assets/apple-docs-vectors-768d.db.manifest.json'),
+			'utf8',
+		);
+		const parsed = JSON.parse(raw);
+		if (typeof parsed.totalVectors === 'number' && parsed.totalVectors > 0) {
+			return parsed.totalVectors;
+		}
+	} catch {
+		// manifest optional when artifact is stripped
+	}
+	return 19473;
+})();
+
 test('Zero-step hybrid: findLocalVectorArtifact discovers bundled gzip artifact', (t) => {
 	const artifact = findLocalVectorArtifact();
 	if (!artifact) {
@@ -73,7 +89,11 @@ test('Zero-step hybrid: autoImportBundledVectors decompresses and imports into e
 		);
 
 		const newCount = db.getSemanticItemCount();
-		assert.strictEqual(newCount, 19473, 'Should import exactly 19,473 vectors');
+		assert.strictEqual(
+			newCount,
+			EXPECTED_VECTOR_COUNT,
+			`Should import exactly ${EXPECTED_VECTOR_COUNT} vectors`,
+		);
 		assert.strictEqual(
 			db.hasEmbeddings(),
 			true,
@@ -173,7 +193,7 @@ test('Zero-step hybrid: search_symbols handler lazily imports bundled vectors wh
 		assert.strictEqual(res.isError, undefined);
 		assert.strictEqual(
 			db.getSemanticItemCount(),
-			19473,
+			EXPECTED_VECTOR_COUNT,
 			'Handler must lazily trigger bundled vector import',
 		);
 		const text = res.content[0].text;

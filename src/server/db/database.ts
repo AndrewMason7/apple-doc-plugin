@@ -132,14 +132,18 @@ export class AppleDocsDB {
 	private openedDev: number | null = null;
 	private openedBuildId: string | null = null;
 
-	constructor(dbPath: string, options: SqliteOptions = {}) {
+	constructor(
+		dbPath: string,
+		options: SqliteOptions & { skipVec?: boolean } = {},
+	) {
 		if (!BetterSqlite3) {
 			throw new Error(
 				'better-sqlite3 native binding is not available in this environment',
 			);
 		}
+		const { skipVec, ...sqliteOptions } = options;
 		this.dbPath = dbPath;
-		this.db = new BetterSqlite3(dbPath, options);
+		this.db = new BetterSqlite3(dbPath, sqliteOptions);
 
 		if (!isVirtualDbPath(this.dbPath)) {
 			try {
@@ -164,7 +168,7 @@ export class AppleDocsDB {
 			}
 		}
 
-		if (sqliteVec && this.db) {
+		if (sqliteVec && this.db && !skipVec) {
 			try {
 				sqliteVec.load(this.db);
 				this.hasVec = true;

@@ -7,6 +7,9 @@
  * embeds actual symbols, which is what `semantic_search` needs.
  *
  *   npm run embed-index                       # primary types + documented symbols
+ *   npm run embed-index -- --batch-api        # Gemini Batch API (50% off, resumable shards)
+ *   npm run embed-index:batch -- --all        # Batch API for every symbol in corpus
+ *   npm run embed-index:batch -- --resume     # resume interrupted/submitted batch shards
  *   npm run embed-index -- --enrich           # fetch missing abstracts first
  *   npm run embed-index -- --enrich --enrich-scope members   # document members too
  *   npm run embed-index -- --limit 25         # smoke test
@@ -20,7 +23,13 @@ import { fileURLToPath } from 'node:url';
 import axios from 'axios';
 import { AppleDocsDB } from '../src/server/db/database.js';
 import { safeEnsureRuntimeDbSeeded } from '../src/server/db/db-path.js';
+import {
+	DEFAULT_BATCH_MAX_TOKENS_PER_JOB,
+	DEFAULT_BATCH_POLL_INTERVAL_MS,
+	embedSymbolsWithGeminiBatch,
+} from '../src/server/services/batch-embeddings.js';
 import { resolveEmbeddingProvider } from '../src/server/services/search/provider-factory.js';
+import { GeminiSemanticSearch } from '../src/server/services/search/semantic-search.js';
 import {
 	embedSymbols,
 	selectEmbeddingCandidates,
@@ -37,6 +46,12 @@ const flagValue = (flag: string): number | undefined => {
 	const raw = Number(args[index + 1]);
 	return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : undefined;
 };
+const flagString = (flag: string): string | undefined => {
+	const index = args.indexOf(flag);
+	if (index === -1) return undefined;
+	const raw = args[index + 1];
+	return raw && !raw.startsWith('--') ? raw : undefined;
+};
 
 const ALL = hasFlag('--all');
 const ENRICH = hasFlag('--enrich');
@@ -50,6 +65,21 @@ const ENRICH_SCOPE = args.includes('--enrich-scope')
 	? (args[args.indexOf('--enrich-scope') + 1] ?? 'candidates')
 	: 'candidates';
 const BATCH = flagValue('--batch') ?? 250;
+const USE_BATCH_API = hasFlag('--batch-api');
+const MAX_TOKENS_PER_JOB =
+	flagValue('--max-tokens-per-job') ?? DEFAULT_BATCH_MAX_TOKENS_PER_JOB;
+const MAX_ITEMS_PER_JOB = flagValue('--max-items-per-job');
+const BATCH_CONCURRENCY = flagValue('--concurrency') ?? 1;
+const POLL_INTERVAL_MS =
+	flagValue('--poll-interval-ms') ??
+	(flagValue('--poll-interval')
+		? flagValue('--poll-interval')! * 1000
+		: DEFAULT_BATCH_POLL_INTERVAL_MS);
+const STATE_DIR = flagString('--state-dir');
+const SUBMIT_ONLY = hasFlag('--submit-only');
+const RESUME = hasFlag('--resume');
+const KEEP_REMOTE_FILES = hasFlag('--keep-remote-files');
+const KEEP_CACHE_FILES = hasFlag('--keep-cache-files');
 
 const CONCURRENCY = 6;
 const DOC_BASE = 'https://developer.apple.com/tutorials/data';
@@ -200,6 +230,104 @@ async function main(): Promise<void> {
 			db.close();
 			return;
 		}
+	}
+
+	if (USE_BATCH_API) {
+		const geminiProvider = resolveEmbeddingProvider({
+			preferredProvider: 'gemini',
+		});
+		if (
+			!(geminiProvider instanceof GeminiSemanticSearch) ||
+			!geminiProvider.isAvailable()
+		) {
+			console.error(
+				'✖ Gemini Batch API requires GEMINI_API_KEY (in .env or environment) or Google ADC.',
+			);
+			db.close();
+			process.exit(1);
+		}
+
+		console.error(
+			`🚀 Gemini Batch API: ${geminiProvider.modelId} (${geminiProvider.dimensions}-d) · maxTokens/job=${MAX_TOKENS_PER_JOB.toLocaleString()} · concurrency=${BATCH_CONCURRENCY}${RESUME ? ' · RESUME' : ''}${SUBMIT_ONLY ? ' · SUBMIT-ONLY' : ''}`,
+		);
+
+		const result = await embedSymbolsWithGeminiBatch(db, geminiProvider, {
+			all: ALL,
+			force: FORCE,
+			limit: LIMIT,
+			maxTokensPerJob: MAX_TOKENS_PER_JOB,
+			maxItemsPerJob: MAX_ITEMS_PER_JOB,
+			concurrency: BATCH_CONCURRENCY,
+			pollIntervalMs: POLL_INTERVAL_MS,
+			stateDir: STATE_DIR,
+			submitOnly: SUBMIT_ONLY,
+			resume: RESUME,
+			keepRemoteFiles: KEEP_REMOTE_FILES,
+			keepCacheFiles: KEEP_CACHE_FILES,
+			onEvent: (event) => {
+				switch (event.type) {
+					case 'plan': {
+						const estCostUsd = (event.estimatedTokens / 1_000_000) * 0.1;
+						console.error(
+							`📚 Plan (${event.resumed ? 'resumed' : 'fresh'}): ${event.pendingCount.toLocaleString()} pending / ${event.totalCandidates.toLocaleString()} total (${event.skippedCount.toLocaleString()} skipped) → ${event.shardCount} shard(s), ~${event.estimatedTokens.toLocaleString()} est. tokens (~$${estCostUsd.toFixed(3)} Batch API)`,
+						);
+						break;
+					}
+					case 'shard_uploaded':
+						console.error(
+							`   ⬆️  Shard ${event.shardIndex + 1}/${event.totalShards}: uploaded ${event.itemCount.toLocaleString()} items (~${event.estimatedTokens.toLocaleString()} tok) → ${event.fileName}`,
+						);
+						break;
+					case 'shard_submitted':
+						console.error(
+							`   📨 Shard ${event.shardIndex + 1}/${event.totalShards}: submitted ${event.jobName} (${event.state})`,
+						);
+						break;
+					case 'shard_poll': {
+						const stats = event.batchStats
+							? ` [${event.batchStats.successfulRequestCount ?? 0}/${event.batchStats.requestCount ?? '?'} ok, ${event.batchStats.failedRequestCount ?? 0} failed]`
+							: '';
+						console.error(
+							`   ⏳ Shard ${event.shardIndex + 1}/${event.totalShards}: ${event.jobName} → ${event.state}${stats}`,
+						);
+						break;
+					}
+					case 'shard_ingested':
+						console.error(
+							`   ✅ Shard ${event.shardIndex + 1}/${event.totalShards}: ingested ${event.embedded.toLocaleString()} vectors (${event.failed} failed) · cumulative=${event.totalEmbeddedSoFar.toLocaleString()}`,
+						);
+						break;
+					case 'shard_failed':
+						console.error(
+							`   ✖ Shard ${event.shardIndex + 1}/${event.totalShards}${event.jobName ? ` (${event.jobName})` : ''} failed: ${event.error}`,
+						);
+						break;
+				}
+			},
+		});
+
+		const status = db.getEmbeddingStatus();
+		console.error(
+			`\n✅ Batch complete: ${result.embedded.toLocaleString()} embedded · ${result.skipped.toLocaleString()} skipped · ${result.failed.toLocaleString()} failed (${result.shardsIngested}/${result.shardsTotal} shards ingested, ${result.shardsPending} pending, ${result.shardsFailed} failed)`,
+		);
+		console.error(`🗂️  State file: ${result.stateFilePath}`);
+		console.error(
+			`📊 Semantic layer: ${status.semanticItemCount.toLocaleString()}/${status.threshold} items → mode: ${status.mode}`,
+		);
+		if (result.shardsFailed > 0) {
+			console.error(
+				`⚠️  ${result.shardsFailed} shard(s) failed. Re-run with --batch-api --resume to retry only unfinished shards.`,
+			);
+			db.close();
+			process.exit(1);
+		}
+		if (SUBMIT_ONLY) {
+			console.error(
+				'ℹ️  Submitted without waiting (--submit-only). Run again with --batch-api --resume to poll and ingest.',
+			);
+		}
+		db.close();
+		return;
 	}
 
 	const provider = resolveEmbeddingProvider();

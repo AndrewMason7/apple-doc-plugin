@@ -22,17 +22,19 @@ test('npm pack: tarball bundle meets size ceiling and file allowlist', () => {
 
 	const filenames = packInfo.files.map((f) => f.path);
 
-	// Required runtime files
+	// Required plain-text lexical corpus shards (zero binary SQLite DBs in tarball)
 	assert.ok(
-		filenames.includes('hermes/data/apple-docs.db'),
-		'Missing SQLite database',
+		filenames.includes('hermes/data/corpus.manifest.json'),
+		'Missing corpus manifest',
 	);
-	if (fs.existsSync('assets/apple-docs-vectors-768d.db.gz')) {
-		assert.ok(
-			filenames.includes('assets/apple-docs-vectors-768d.db.gz'),
-			'Missing bundled vector artifact',
-		);
-	}
+	assert.ok(
+		filenames.includes('hermes/data/symbols-01.jsonl.gz'),
+		'Missing gzipped JSONL corpus shard',
+	);
+	assert.ok(
+		!filenames.some((f) => f.endsWith('.db') || f.endsWith('.db.gz')),
+		'Published tarball must ship zero binary .db or .db.gz files',
+	);
 	assert.ok(filenames.includes('assets/logo.png'), 'Missing asset logo');
 	assert.ok(filenames.includes('dist/index.js'), 'Missing entrypoint');
 	assert.ok(

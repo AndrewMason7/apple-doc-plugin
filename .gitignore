@@ -107,7 +107,9 @@ test-*.js
 *.db-shm
 *.tmp.db
 data/apple-docs.runtime.db*
-hermes/data/apple-docs.runtime.db*
+hermes/data/*.db*
+assets/*.db
+assets/*.db.gz
 
 .superpowers/
 docs/superpowers/
