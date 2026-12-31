@@ -2,14 +2,14 @@
 
 ![Apple Developer Documentation Studio Banner](assets/banner.svg)
 
-**Offline-first Apple Developer Documentation suite for Hermes Agent: 95,899 Apple SDK symbols across 30 frameworks, sub-5ms SQLite FTS5 search, React/Web/Android-to-SwiftUI Idiom RRF, automatic `swift build` compiler diagnostic grounding hook, `@apple:` context references, and a native Hermes Desktop Studio.**
+**Offline-first Apple Developer Documentation suite for Hermes Agent: 118,255 Apple SDK symbols (iOS 27.4) across 49 frameworks, sub-5ms SQLite FTS5 search, React/Web/Android-to-SwiftUI Idiom RRF, automatic `swift build` compiler diagnostic grounding hook, `@apple:` context references, and a native Hermes Desktop Studio.**
 
-Built on the official **Hermes Python SDK (`hermes_sdk`)** & **Hermes Desktop SDK (`@hermes/plugin-sdk`)** · Self-contained Hermes catalog package in [`hermes/`](hermes/) (`subdir: hermes`) · Requires Hermes Agent `>=1.1.0` · macOS, Linux, and Windows · Zero API keys, zero Node.js dependency in Hermes.
+Built on the official **Hermes Python SDK (`hermes_sdk`)** & **Hermes Desktop SDK (`@hermes/plugin-sdk`)** · Self-contained Hermes catalog package in [`hermes/`](hermes/) (`subdir: hermes`) · Requires Hermes Agent `>=1.1.0` · macOS, Linux, and Windows · Zero API keys, zero Node.js dependency, zero shipped binaries.
 
 > **Quick Start (zero API keys, zero Node setup needed):**
 >
 > 1. Install and enable `apple-doc-plugin`, then run **`/apple-docs demo`** in any Hermes chat (or `hermes apple-docs demo` in CLI). It benchmarks wildcard FTS5 globbing (`Navigation*View`), React-to-SwiftUI idiom RRF (`useEffect` $\rightarrow$ `.task(id:_:)`), behavioral recall (`"prevent sheet swipe dismiss"` $\rightarrow$ `interactiveDismissDisabled(_:)`), and live compiler diagnostic grounding in **~85 ms**, rendering interactive `::apple-doc{...}` cards inline in Hermes Desktop.
-> 2. Open ** Apple Docs** in the Hermes Desktop sidebar (`/apple-docs`) or **Settings → Plugins → Apple Docs: Semantic Search** to explore all 95,899 symbols, the Cross-Framework Idiom Rosetta Stone, the Xcode Compiler Error Lab, and hybrid embedding preferences.
+> 2. Open ** Apple Docs** in the Hermes Desktop sidebar (`/apple-docs`) or **Settings → Plugins → Apple Docs: Semantic Search** to explore all 118,255 symbols, the Cross-Framework Idiom Rosetta Stone, the Xcode Compiler Error Lab, and hybrid embedding preferences.
 > 3. Type **`@apple:NavigationSplitView`** or **`@apple:useEffect`** in any Hermes prompt to expand verified Apple DocC declarations straight into context.
 
 ---
@@ -18,7 +18,7 @@ Built on the official **Hermes Python SDK (`hermes_sdk`)** & **Hermes Desktop SD
 
 | Hermes Surface                                    | Registered Via                                                                        | What It Does That a Skill Cannot                                                                                                                                                                                                                                                                        |
 | :------------------------------------------------ | :------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Desktop Workspace Studio (`/apple-docs`)**      | `ROUTES_AREA` + `SIDEBAR_NAV_AREA` + `ctx.registerSettingsPage` (`desktop/plugin.js`) | Full master-detail explorer over 95,899 symbols, interactive React/CSS/Android Rosetta Stone, live Xcode compiler error simulator, and Semantic Search settings page backed by `/api/plugins/apple-doc-plugin/*`.                                                                                       |
+| **Desktop Workspace Studio (`/apple-docs`)**      | `ROUTES_AREA` + `SIDEBAR_NAV_AREA` + `ctx.registerSettingsPage` (`desktop/plugin.js`) | Full master-detail explorer over 118,255 symbols, interactive React/CSS/Android Rosetta Stone, live Xcode compiler error simulator, and Semantic Search settings page backed by `/api/plugins/apple-doc-plugin/*`.                                                                                      |
 | **Inline Transcript Cards (`::apple-doc{...}`)**  | `TRANSCRIPT_DIRECTIVE_AREA`                                                           | Renders native interactive Apple API cards directly inside assistant messages with availability pills, 1-click `@apple:` citation, and DocC links.                                                                                                                                                      |
 | **Dockable Right Inspector + Statusbar + `⌘K`**   | `PANES_AREA`, `STATUSBAR_AREAS.right`, `PALETTE_AREA`                                 | Persistent side-by-side API lookup drawer next to active coding sessions plus `⌘K` palette triggers.                                                                                                                                                                                                    |
 | **Automatic Compiler Grounding Hook**             | `@plugin.on(terminal.transform_output)`                                               | Intercepts failed `swift build`, `swift test`, `swiftc`, and `xcodebuild` runs (`returncode != 0`), extracts deprecated/missing Apple symbols (`NavigationView`, `navigationBarItems`, `foregroundColor`, etc.), and appends verified replacements in **~3.5 ms** before the LLM wastes turns guessing. |
@@ -79,25 +79,28 @@ Attach authoritative Apple documentation directly to any prompt:
 
 ---
 
-## Offline Index Coverage (95,899 Symbols)
+## Offline Index Coverage (118,255 Symbols · iOS 27.4)
 
-The shipped read-only SQLite FTS5 index (`hermes/data/apple-docs.db`, shared with the standalone Node MCP server) covers **95,899 symbols** across Swift and Objective-C/C symbol trees with zero network setup required:
+The shipped plain-text UTF-8 gzipped JSONL corpus (`hermes/data/corpus.manifest.json` + 5 `symbols-*.jsonl.gz` shards, ~2.72 MiB total, zero binary SQLite blobs in git) atomically materializes a local SQLite FTS5 index on first query (into Hermes's `services.data_dir/apple-docs.db` or Node MCP's `data/apple-docs.runtime.db`) covering **118,255 symbols across 49 frameworks**:
 
-| Framework                  | Symbols | Framework               |                               Symbols |
-| :------------------------- | ------: | :---------------------- | ------------------------------------: |
-| **Swift**                  |  18,442 | **CoreData**            |                                 1,170 |
-| **Foundation**             |  13,013 | **Combine**             |                                 1,062 |
-| **AppKit**                 |  12,654 | **SwiftData**           |                                   552 |
-| **UIKit**                  |  11,449 | **CoreLocation**        |                                   474 |
-| **Security**               |   7,331 | **RegexBuilder**        |                                   462 |
-| **SwiftUI**                |   7,202 | **LocalAuthentication** |                                   246 |
-| **RealityKit**             |   6,235 | **Synchronization**     |                                   196 |
-| **AVFoundation**           |   5,614 | **Distributed**         |                                    93 |
-| **WebKit**                 |   3,193 | **BundleResources**     |                                    88 |
-| **Vision**                 |   1,915 | **ObjectiveC**          |                                    77 |
-| **StoreKit**               |   1,531 | **AVFAudio**            |                                    45 |
-| **AuthenticationServices** |   1,473 | **Observation**         |                                    37 |
-| **MapKit**                 |   1,299 | _+ cross-ref modules_   | _visionOS, WidgetKit, PassKit, AVKit_ |
+| Framework                  | Symbols | Framework             |                                           Symbols |
+| :------------------------- | ------: | :-------------------- | ------------------------------------------------: |
+| **Swift**                  |  18,462 | **CoreData**          |                                             1,175 |
+| **Foundation**             |  14,262 | **PhotosUI**          |                                             1,122 |
+| **AppKit**                 |  13,959 | **Combine**           |                                             1,063 |
+| **UIKit**                  |  12,832 | **CoreML**            |                                               802 |
+| **Security**               |   7,329 | **FoundationModels**  |                                               795 |
+| **SwiftUI**                |   7,254 | **AVKit**             |                                               707 |
+| **RealityKit**             |   6,275 | **CryptoKit**         |                                               706 |
+| **AVFoundation**           |   5,613 | **Charts**            |                                               596 |
+| **AppIntents**             |   4,561 | **CoreLocation**      |                                               569 |
+| **Metal**                  |   4,153 | **SwiftData**         |                                               552 |
+| **WebKit**                 |   3,193 | **RegexBuilder**      |                                               462 |
+| **Network**                |   1,978 | **WidgetKit**         |                                               330 |
+| **Vision**                 |   1,913 | **UserNotifications** |                                               289 |
+| **StoreKit**               |   1,544 | **Testing / TipKit**  |                                               406 |
+| **AuthenticationServices** |   1,473 | **Cxx / ActivityKit** |                                               259 |
+| **CloudKit / MapKit**      |   2,599 | _+ 16 more modules_   | _Observation, ImagePlayground, Translation, etc._ |
 
 ---
 
@@ -107,19 +110,19 @@ The shipped read-only SQLite FTS5 index (`hermes/data/apple-docs.db`, shared wit
 | :------------------- | :----- | :------ | :--------------------------------------------------------------------------------------------------------------------- |
 | `compiler_grounding` | `bool` | `true`  | Append verified Apple DocC migration hints when `swift build`, `swift test`, `swiftc`, or `xcodebuild` exits non-zero. |
 
-_(The self-contained Hermes package in `hermes/` is 100% pure-Python stdlib — it requires no Node.js runtime, spawns no subprocesses, and reads no API keys. Standalone npm / Antigravity MCP installs at the repo root additionally support optional 768-d dense vector hydration into `data/apple-docs.runtime.db` or `$XDG_CACHE_HOME/apple-docs/apple-docs.runtime.db` using local GGUF or `GEMINI_API_KEY` via `bin/launcher.cjs`.)_
+_(The self-contained Hermes package in `hermes/` is 100% pure-Python stdlib — it requires no Node.js runtime, spawns no subprocesses, and reads no API keys. Standalone npm / Antigravity MCP installs at the repo root additionally support optional 768-d dense vector hydration into `data/apple-docs.runtime.db` or `$XDG_CACHE_HOME/apple-docs/apple-docs.runtime.db` via local GGUF, synchronous `GEMINI_API_KEY`, or 50%-off resumable `gemini-embedding-2` Batch API runs via `npm run embed-index:batch -- --all`.)_
 
 ---
 
 ## Security & Behavior Disclosure (Catalog Rule 13)
 
-- **Self-contained Hermes directory (`subdir: hermes`):** Pins strictly to `hermes/` (`plugin.yaml`, pure-Python `hermes_sdk` modules, `dashboard/`, `desktop/plugin.js`, `skills/apple-docs/SKILL.md`, and `data/apple-docs.db`), excluding `bin/launcher.cjs`, `src/`, `package.json`, `plugin.json`, `mcp_config.json`, and `rules/`.
-- **Surfaces registered:** 6 tools (`search_symbols`, `semantic_search`, `get_documentation`, `discover_technologies`, `get_version`, `index_info`), 1 hook (`transform_terminal_output`), 1 slash command (`/apple-docs`), 5 CLI subcommands (`hermes apple-docs demo|status|search|idiom|doc`), 1 context reference (`@apple:`), 1 bounded system-prompt guidance snippet (`apple-docs-directives`), 1 skill (`apple-docs`), 1 FastAPI router (`hermes/dashboard/plugin_api.py` under `/api/plugins/apple-doc-plugin/`), and 1 Desktop bundle (`hermes/desktop/plugin.js` using strictly `@hermes/plugin-sdk` and `react`, including a native Settings → Plugins page storing only non-secret preferences in `ctx.storage`).
-- **Filesystem access:** Under Hermes (`hermes/`), reads its own shipped `data/apple-docs.db` in read-only URI mode (`?mode=ro`) and writes zero files. In standalone npm/MCP mode (repo root), dense vectors hydrate into `data/apple-docs.runtime.db` (falling back to `$XDG_CACHE_HOME/apple-docs/apple-docs.runtime.db` if the install folder is read-only).
-- **Network calls:** `search_symbols`, `semantic_search`, `discover_technologies`, `get_version`, `index_info`, `/apple-docs demo`, and the `transform_terminal_output` compiler hook are **100% offline**. Only `get_documentation` (and Desktop Studio symbol selection with `live=true`) performs an HTTPS `GET` to `https://developer.apple.com/tutorials/data/documentation/<symbol>.json` (strictly allowlisted DocC path, `developer.apple.com` only, redirects and ambient proxies disabled, 2.5s timeout, 2 MiB cap) to enrich offline metadata with full Swift declaration tokens, falling back to the local SQLite database if unreachable.
+- **Self-contained Hermes directory (`subdir: hermes`):** Pins strictly to `hermes/` (`plugin.yaml`, pure-Python `hermes_sdk` modules, `dashboard/`, `desktop/plugin.js`, `skills/apple-docs/SKILL.md`, and plain-text `data/corpus.manifest.json` + `data/symbols-*.jsonl.gz` shards), excluding `bin/launcher.cjs`, `src/`, `package.json`, `plugin.json`, `mcp_config.json`, `rules/`, and binary SQLite files.
+- **Surfaces registered:** 6 tools (`search_symbols`, `semantic_search`, `get_documentation`, `discover_technologies`, `get_version`, `index_info`), 1 hook (`transform_terminal_output`), 1 slash command (`/apple-docs`), 5 CLI subcommands (`hermes apple-docs demo|status|search|idiom|doc`), 1 context reference (`@apple:`), 1 bounded system-prompt guidance snippet (`apple-docs-directives`), 1 skill (`apple-docs`), 1 profile-scoped FastAPI backend (`hermes/dashboard/plugin_api.py` via `dashboard_backend` under `/api/plugins/apple-doc-plugin/`), and 1 Desktop bundle (`hermes/desktop/plugin.js` using strictly `@hermes/plugin-sdk` and `react`, including a native Settings → Plugins page storing only non-secret preferences in `ctx.storage`).
+- **Filesystem access & first-query cache:** Ships **zero binary SQLite files** — only plain-text `.jsonl.gz` shards (~2.72 MiB). Under Hermes (`hermes/`), plugin load performs zero I/O; on first query, the engine verifies SHA-256 digests and `services.policy.check_read`/`check_write`, atomically builds `apple-docs.db` inside Hermes's profile-scoped `services.data_dir` (`~/.hermes/plugin-data/apple-doc-plugin/apple-docs.db`), and opens it strictly in read-only URI mode (`?mode=ro`) thereafter (never writing to the plugin install directory). In standalone npm/MCP mode (repo root), the same shards materialize into `data/apple-docs.runtime.db` (falling back to `$XDG_CACHE_HOME/apple-docs/apple-docs.runtime.db` if the install folder is read-only) where optional dense vectors also hydrate.
+- **Network calls:** `search_symbols`, `semantic_search`, `discover_technologies`, `get_version`, `index_info`, `/apple-docs demo`, and the `transform_terminal_output` compiler hook are **100% offline**. Only `get_documentation` (and Desktop Studio symbol selection with `live=true`) performs an HTTPS `GET` to `https://developer.apple.com/tutorials/data/documentation/<symbol>.json` routed via Hermes `services.http.request` (enforcing `PolicyService.check_fetch`, connect-time public-IP SSRF checks, zero redirects, 2.5s timeout, and a 2 MiB cap) to enrich offline metadata with full Swift declaration tokens, falling back to the local SQLite database if unreachable.
 - **Subprocesses & credentials:** The Hermes plugin (`hermes/`) spawns **no subprocesses** and requires **no credentials**.
 - **Telemetry:** None. No analytics, tracking, or third-party endpoints.
-- **Prior art & pre-existing work:** Authored by Andrew Mason (`AndrewMason7`). Tool naming conventions originally inspired by `MightyDillah/apple-doc-mcp`; the 95,899-symbol SQLite FTS5 corpus, cross-framework idiom RRF engine, Python native engine, compiler diagnostic hook, `@apple:` context reference provider, and Hermes Desktop Studio were built for `apple-doc-plugin`.
+- **Prior art & pre-existing work:** Authored by Andrew Mason (`AndrewMason7`). Tool naming conventions originally inspired by `MightyDillah/apple-doc-mcp`; the 118,255-symbol iOS 27.4 plain-text corpus, lazy SQLite FTS5 materializer, cross-framework idiom RRF engine, Python native engine, compiler diagnostic hook, `@apple:` context reference provider, and Hermes Desktop Studio were built for `apple-doc-plugin`.
 
 ---
 
