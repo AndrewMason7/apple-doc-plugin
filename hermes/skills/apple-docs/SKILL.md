@@ -59,7 +59,7 @@ description: Use this skill when developing for Apple platforms (iOS, macOS, wat
 | Compiler Hook _(Hermes)_     | `transform_terminal_output` automatically appends verified Swift 6 replacements when `swift build` / `swiftc` / `xcodebuild` fails | Automatic (toggle via `compiler_grounding` plugin setting)                  |
 
 > [!TIP]
-> **Optional 768-d Semantic Vectors**: Offline FTS5 + Idiom RRF works immediately with zero keys. In Hermes, run `/apple-docs vectors` (or `hermes apple-docs vectors`, or click **Download 768-d Vectors** in Hermes Desktop Settings) and ensure `GEMINI_API_KEY` or `GOOGLE_API_KEY` is set in your Hermes profile secrets to activate `hybrid-768d-rrf`.
+> **Optional 768-d Semantic Vectors**: Offline FTS5 + Idiom RRF works immediately with zero keys. In Hermes, run `/apple-docs vectors` (or `hermes apple-docs vectors`, or click **Download 768-d Vectors** in Hermes Desktop Settings) and ensure `GEMINI_API_KEY` or `GOOGLE_API_KEY` is set in your Hermes profile secrets to activate `hybrid-768d-rrf`. For standalone MCP/Antigravity vector builds, run `npm run embed-index:batch -- --all`.
 
 ---
 
