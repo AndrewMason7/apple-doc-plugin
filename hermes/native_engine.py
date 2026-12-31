@@ -46,7 +46,7 @@ except ImportError:
 
 _logger = logging.getLogger(__name__)
 
-PLUGIN_VERSION = "1.1.0"
+PLUGIN_VERSION = "1.2.0"
 VECTOR_RELEASE_URL = (
     "https://github.com/AndrewMason7/apple-doc-plugin/releases/download/v1.1.0/apple-docs-vectors-768d.db.gz"
 )

@@ -16,7 +16,7 @@ class TestHermesE2E(unittest.TestCase):
         with TestHost(plugin, services=FakeServices(), plugin_id="apple-doc-plugin") as host:
             # 1. get_version
             ver_res = host.call_tool("get_version", {})
-            self.assertIn("v1.1.0", ver_res)
+            self.assertIn("v1.2.0", ver_res)
 
             # 2. index_info
             info_res = host.call_tool("index_info", {})

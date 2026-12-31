@@ -145,7 +145,7 @@ const HOME_EXPLORE_FRAMEWORKS = [
 
 const FALLBACK_STATS = {
 	ok: true,
-	version: '1.1.0',
+	version: '1.2.0',
 	engine: 'hermes-native-sqlite-fts5',
 	symbolCount: 118255,
 	// Rule 17 (Hermes Catalog) ships plain-text gzipped JSONL shards with zero
@@ -2305,7 +2305,7 @@ function AppleDocsSettingsView({ ctx }) {
 											jsx('span', {
 												className:
 													'text-[10px] font-mono px-2 py-0.5 rounded-full bg-(--ui-bg-input)/55 text-(--ui-text-tertiary)',
-												children: `v${activeStats.version || '1.1.0'}`,
+												children: `v${activeStats.version || '1.2.0'}`,
 											}),
 										],
 									}),

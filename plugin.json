@@ -2,7 +2,7 @@
 	"$schema": "https://antigravity.google/schemas/v1/plugin.json",
 	"name": "apple-doc-plugin",
 	"displayName": "Apple Developer Documentation",
-	"version": "1.1.0",
+	"version": "1.2.0",
 	"description": "Offline Apple Developer Documentation: 118,255 iOS 27.4 symbols across 49 frameworks with SQLite FTS5, cross-framework idiom RRF, local 768-d hybrid search, and DocC extraction.",
 	"logo": "assets/logo.png",
 	"suggestedPrompts": [

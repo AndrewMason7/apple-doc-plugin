@@ -3,7 +3,7 @@
 	"label": "Apple Docs",
 	"description": "118,255 offline Apple SDK symbols, React/Web/Android-to-SwiftUI idiom bridge, and Swift compiler error grounding.",
 	"icon": "FileText",
-	"version": "1.1.0",
+	"version": "1.2.0",
 	"api": "plugin_api.py",
 	"entry": "dist/index.js",
 	"tab": {

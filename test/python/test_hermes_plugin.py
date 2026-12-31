@@ -249,7 +249,7 @@ class TestVersionAndIndexInfoAreDistinct(unittest.TestCase):
 
     def test_version_is_concise_identity(self):
         md = self.version_md
-        self.assertIn("Engine v1.1.0", md)
+        self.assertIn("Engine v1.2.0", md)
         self.assertIn("118,255", md)
         self.assertIn("Runtime:", md)
         self.assertIn("Dense Vectors:", md)
@@ -292,7 +292,7 @@ class TestVersionAndIndexInfoAreDistinct(unittest.TestCase):
             version_md = engine.format_version_markdown()
             index_md = engine.format_index_info_markdown()
 
-        self.assertIn("Engine v1.1.0", version_md)
+        self.assertIn("Engine v1.2.0", version_md)
         self.assertIn("index unavailable", version_md)
         self.assertIn("no readable index at this path", index_md)
         self.assertIn("Per-Framework Symbol Counts (0)", index_md)

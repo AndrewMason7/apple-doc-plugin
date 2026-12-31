@@ -4,7 +4,7 @@
 
 export const FALLBACK_STATS = {
 	ok: true,
-	version: '1.1.0',
+	version: '1.2.0',
 	engine: 'hermes-native-sqlite-fts5',
 	symbolCount: 118255,
 	// Rule 17 (Hermes Catalog) ships plain-text gzipped JSONL shards with zero
