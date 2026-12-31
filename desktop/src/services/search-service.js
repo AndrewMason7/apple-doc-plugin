@@ -203,3 +203,29 @@ export async function runPluginDiagnose(ctx, textToAnalyze, { signal } = {}) {
 	}
 	return { result: localDiagnoseFallback(textToAnalyze), apiLive: false };
 }
+
+export async function fetchPluginVectorsStatus(ctx, { signal } = {}) {
+	try {
+		const res = await safeRest(
+			ctx,
+			'/vectors/status',
+			signal ? { signal } : undefined,
+		);
+		if (res && typeof res === 'object' && 'ok' in res) {
+			return res;
+		}
+	} catch (err) {
+		if (isAbortError(err, signal)) throw err;
+	}
+	return null;
+}
+
+export async function triggerPluginVectorHydration(
+	ctx,
+	{ force = false } = {},
+) {
+	return safeRest(ctx, '/vectors/hydrate', {
+		method: 'POST',
+		body: { force: Boolean(force) },
+	});
+}

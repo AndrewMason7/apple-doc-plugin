@@ -169,6 +169,7 @@ export function AppleDocsSidePane({ ctx }) {
 
 	const searching = searchQuery.isFetching;
 	const latencyMs = searchQuery.data?.data?.latencyMs;
+	const activeSearchMode = searchQuery.data?.data?.mode || '';
 	const items = useMemo(() => {
 		if (!hasQuery) return [];
 		if (Array.isArray(searchQuery.data?.data?.results)) {
@@ -396,12 +397,25 @@ export function AppleDocsSidePane({ ctx }) {
 													className:
 														'flex items-center justify-between px-1 shrink-0',
 													children: [
-														jsx('span', {
-															className:
-																'text-[10px] text-(--ui-text-tertiary)',
-															children: searching
-																? 'Searching…'
-																: `${items.length} result${items.length === 1 ? '' : 's'}${typeof latencyMs === 'number' && latencyMs > 0 ? ` · ${latencyMs} ms` : ''}`,
+														jsxs('div', {
+															className: 'flex items-center gap-1.5',
+															children: [
+																jsx('span', {
+																	className:
+																		'text-[10px] text-(--ui-text-tertiary)',
+																	children: searching
+																		? 'Searching…'
+																		: `${items.length} result${items.length === 1 ? '' : 's'}${typeof latencyMs === 'number' && latencyMs > 0 ? ` · ${latencyMs} ms` : ''}`,
+																}),
+																!searching &&
+																activeSearchMode === 'hybrid-768d-rrf'
+																	? jsx('span', {
+																			className:
+																				'text-[9.5px] font-medium px-1.5 py-0.2 rounded-full bg-(--ui-accent)/15 text-(--ui-accent)',
+																			children: '768-d',
+																		})
+																	: null,
+															],
 														}),
 														jsx('button', {
 															type: 'button',

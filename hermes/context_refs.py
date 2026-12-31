@@ -108,6 +108,7 @@ class AppleDocsContextReferenceProvider(ContextReferenceProvider):
 
         policy = getattr(self._services, "policy", None) if self._services is not None else None
         http = getattr(self._services, "http", None) if self._services is not None else None
+        secrets = getattr(self._services, "secrets", None) if self._services is not None else None
         redaction = getattr(self._services, "redaction", None) if self._services is not None else None
         data_dir = getattr(self._services, "data_dir", None) if self._services is not None else None
 
@@ -184,7 +185,12 @@ class AppleDocsContextReferenceProvider(ContextReferenceProvider):
                         )
 
                 sem = eng.semantic_search_data(
-                    clean, max_results=5, policy_service=policy, data_dir=data_dir
+                    clean,
+                    max_results=5,
+                    http_service=http,
+                    policy_service=policy,
+                    secrets_service=secrets,
+                    data_dir=data_dir,
                 )
                 return redact_text_with_service(
                     eng.format_search_markdown(sem, semantic=True),

@@ -229,12 +229,30 @@ def _resolve_request_services(dashboard_services: Any) -> Any:
         raise HTTPException(status_code=403, detail="Plugin is not active in this profile.") from exc
 
 
+def _has_gemini_api_key(services: Any) -> bool:
+    secrets = getattr(services, "secrets", None) if services is not None else None
+    if secrets is None or not callable(getattr(secrets, "get", None)):
+        return False
+    try:
+        val = secrets.get("GEMINI_API_KEY")
+        return bool(val and str(val).strip())
+    except Exception:
+        return False
+
+
 def get_status(*, services: Any = None) -> dict[str, Any]:
-    """Return index readiness stats, symbol/framework counts, and engine metadata."""
+    """Return index readiness stats, symbol/framework counts, vector status, and engine metadata."""
     policy = getattr(services, "policy", None) if services is not None else None
     data_dir = getattr(services, "data_dir", None) if services is not None else None
     try:
-        return _engine().get_index_stats(policy_service=policy, data_dir=data_dir)
+        eng = _engine()
+        mod = _load_engine_module()
+        rel_bytes = int(getattr(mod, "VECTOR_RELEASE_BYTE_SIZE", 273_904_139))
+        st = eng.get_index_stats(policy_service=policy, data_dir=data_dir)
+        st["hasGeminiKey"] = _has_gemini_api_key(services)
+        st["vectorReleaseSizeMb"] = round(rel_bytes / (1024 * 1024), 1)
+        st["hydration"] = eng.get_hydration_status()
+        return _redact_payload(st, services)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail="Apple Docs index read blocked by host policy.") from exc
     except HTTPException:
@@ -242,6 +260,58 @@ def get_status(*, services: Any = None) -> dict[str, Any]:
     except Exception as exc:
         _logger.exception("Failed to fetch index stats")
         raise HTTPException(status_code=500, detail="Failed to fetch index stats.") from exc
+
+
+def trigger_vector_hydration(
+    payload: dict[str, Any] = Body(default={}),  # noqa: B008
+    *,
+    services: Any = None,
+) -> dict[str, Any]:
+    """Start SHA-256-verified 768-d vector hydration from GitHub Releases in the background."""
+    raw_payload = _unwrap_param(payload, default={})
+    force = bool(raw_payload.get("force")) if isinstance(raw_payload, dict) else False
+    http = getattr(services, "http", None) if services is not None else None
+    policy = getattr(services, "policy", None) if services is not None else None
+    data_dir = getattr(services, "data_dir", None) if services is not None else None
+    try:
+        status = _engine().start_vector_hydration(
+            http_service=http,
+            policy_service=policy,
+            data_dir=data_dir,
+            force=force,
+        )
+        return _redact_payload({"ok": True, "hydration": status}, services)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="Vector hydration blocked by host policy.") from exc
+    except HTTPException:
+        raise
+    except Exception as exc:
+        _logger.exception("Failed to start vector hydration")
+        raise HTTPException(status_code=500, detail="Failed to start vector hydration.") from exc
+
+
+def get_vectors_status(*, services: Any = None) -> dict[str, Any]:
+    """Return live progress for background vector hydration plus current semantic count."""
+    policy = getattr(services, "policy", None) if services is not None else None
+    data_dir = getattr(services, "data_dir", None) if services is not None else None
+    try:
+        eng = _engine()
+        st = eng.get_index_stats(policy_service=policy, data_dir=data_dir)
+        return _redact_payload(
+            {
+                "ok": True,
+                "semanticItemCount": st.get("semanticItemCount", 0),
+                "mode": st.get("mode", "hybrid-idiom-fts5"),
+                "hasGeminiKey": _has_gemini_api_key(services),
+                "hydration": eng.get_hydration_status(),
+            },
+            services,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="Apple Docs index read blocked by host policy.") from exc
+    except Exception as exc:
+        _logger.exception("Failed to fetch vector hydration status")
+        raise HTTPException(status_code=500, detail="Failed to fetch vector status.") from exc
 
 
 def search_docs(
@@ -275,6 +345,8 @@ def search_docs(
     limit_int = max(1, min(limit_int, 100))
 
     policy = getattr(services, "policy", None) if services is not None else None
+    http = getattr(services, "http", None) if services is not None else None
+    secrets = getattr(services, "secrets", None) if services is not None else None
     data_dir = getattr(services, "data_dir", None) if services is not None else None
     try:
         eng = _engine()
@@ -295,7 +367,9 @@ def search_docs(
                 platform=platform_val,
                 symbol_type=symbol_type_val,
                 max_results=limit_int,
+                http_service=http,
                 policy_service=policy,
+                secrets_service=secrets,
                 data_dir=data_dir,
             )
         return _redact_payload(result, services)
@@ -500,6 +574,17 @@ def build_router(dashboard_services: Any = None) -> APIRouter:
     def _demo() -> dict[str, Any]:
         return run_demo(services=_resolve_request_services(dashboard_services))
 
+    @routes.get("/vectors/status")
+    def _vectors_status() -> dict[str, Any]:
+        return get_vectors_status(services=_resolve_request_services(dashboard_services))
+
+    @routes.post("/vectors/hydrate")
+    def _vectors_hydrate(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:  # noqa: B008
+        return trigger_vector_hydration(
+            payload=payload,
+            services=_resolve_request_services(dashboard_services),
+        )
+
     return routes
 
 
@@ -521,6 +606,8 @@ __all__ = [
     "get_doc",
     "get_idioms",
     "get_status",
+    "get_vectors_status",
     "run_demo",
     "search_docs",
+    "trigger_vector_hydration",
 ]

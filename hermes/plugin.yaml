@@ -30,6 +30,10 @@ config_schema:
     type: bool
     default: true
     description: 'Automatically append verified Apple DocC replacements when swift build / swiftc / xcodebuild fails.'
+optional_env:
+  - name: GEMINI_API_KEY
+    description: 'Optional Google Gemini API key for 768-d gemini-embedding-2 query vectors when dense vectors are hydrated.'
+    password: true
 provides_tools:
   - discover_technologies
   - get_documentation

@@ -21,6 +21,7 @@ def run_slash_query(raw_args: str = "", *, services: Any = None) -> str:
     engine = get_native_engine()
     policy = getattr(services, "policy", None) if services is not None else None
     http = getattr(services, "http", None) if services is not None else None
+    secrets = getattr(services, "secrets", None) if services is not None else None
     redaction = getattr(services, "redaction", None) if services is not None else None
     data_dir = getattr(services, "data_dir", None) if services is not None else None
 
@@ -67,7 +68,12 @@ def run_slash_query(raw_args: str = "", *, services: Any = None) -> str:
                 )
                 return "\n".join(rows)
             data = engine.semantic_search_data(
-                query=rest, max_results=6, policy_service=policy, data_dir=data_dir
+                query=rest,
+                max_results=6,
+                http_service=http,
+                policy_service=policy,
+                secrets_service=secrets,
+                data_dir=data_dir,
             )
             return redact_text_with_service(
                 engine.format_search_markdown(data, semantic=True), redaction
@@ -101,6 +107,31 @@ def run_slash_query(raw_args: str = "", *, services: Any = None) -> str:
             )
             return redact_text_with_service(out, redaction)
 
+        if sub in ("vectors", "hydrate"):
+            force_flag = rest.lower() in ("--force", "force")
+            res = engine.hydrate_vectors(
+                http_service=http,
+                policy_service=policy,
+                data_dir=data_dir,
+                force=force_flag,
+            )
+            has_key = False
+            if secrets is not None and callable(getattr(secrets, "get", None)):
+                try:
+                    has_key = bool(secrets.get("GEMINI_API_KEY"))
+                except Exception:
+                    has_key = False
+            key_note = (
+                "`GEMINI_API_KEY` detected — `hybrid-768d-rrf` active."
+                if has_key
+                else "Set `GEMINI_API_KEY` in your Hermes profile secrets to enable live 768-d query embedding."
+            )
+            msg = (
+                f"✓ Hydrated **{res['totalVectors']:,}** 768-d `gemini-embedding-2` vectors into `plugin-data/apple-docs.db`.\n"
+                f"{key_note}"
+            )
+            return redact_text_with_service(msg, redaction)
+
         if sub == "search":
             q = rest or "NavigationSplitView"
             return redact_text_with_service(
@@ -116,7 +147,12 @@ def run_slash_query(raw_args: str = "", *, services: Any = None) -> str:
         return redact_text_with_service(
             engine.format_search_markdown(
                 engine.semantic_search_data(
-                    query=text, max_results=8, policy_service=policy, data_dir=data_dir
+                    query=text,
+                    max_results=8,
+                    http_service=http,
+                    policy_service=policy,
+                    secrets_service=secrets,
+                    data_dir=data_dir,
                 ),
                 semantic=True,
             ),
@@ -235,3 +271,15 @@ def cli_doc(ctx: CliContext, args: Mapping[str, CliValue]) -> CliResult:
     except PermissionError:
         return CliResult("Apple Docs index read blocked by host policy.", status=1)
     return CliResult(redact_text_with_service(output, ctx.services.redaction), status=0)
+
+
+@commands_plugin.cli_command(
+    "apple-docs vectors",
+    description="Download, SHA-256 verify, and hydrate 118,255 768-d gemini-embedding-2 vectors from GitHub Releases",
+)
+def cli_vectors(ctx: CliContext, args: Mapping[str, CliValue]) -> CliResult:
+    try:
+        out = run_slash_query("vectors", services=ctx.services)
+    except Exception as exc:
+        return CliResult(f"Vector hydration failed: {exc}", status=1)
+    return CliResult(out, status=0)

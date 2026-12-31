@@ -45,7 +45,10 @@ class TestHermesManifest(unittest.TestCase):
         self.assertEqual(data.get("manifest_version"), 2)
         self.assertEqual(data.get("requires_hermes"), ">=1.1.0")
         self.assertNotIn("external_dependencies", data)
-        self.assertNotIn("optional_env", data)
+        if yaml:
+            opt_env = data.get("optional_env") or []
+            opt_names = [e["name"] if isinstance(e, dict) else e for e in opt_env]
+            self.assertIn("GEMINI_API_KEY", opt_names)
 
         decls = plugin.declarations()
         self.assertEqual(sorted(data.get("provides_tools", [])), sorted(decls["provides_tools"]))

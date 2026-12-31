@@ -273,7 +273,7 @@ class TestVersionAndIndexInfoAreDistinct(unittest.TestCase):
         ):
             self.assertIn(f"| **{framework}** | {count} |", md)
         self.assertIn("semantic_item_count", md)
-        self.assertIn("npm run download-vectors", md)
+        self.assertIn("/apple-docs vectors", md)
         self.assertIn("16 cross-framework idioms", md)
 
     def test_registered_handlers_route_to_distinct_formatters(self):

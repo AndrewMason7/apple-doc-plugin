@@ -187,7 +187,9 @@ def semantic_search(ctx: ToolCall, params: SemanticSearchParams) -> str | ToolEr
             platform=params.platform,
             symbol_type=params.symbol_type,
             max_results=params.max_results,
+            http_service=ctx.services.http,
             policy_service=ctx.services.policy,
+            secrets_service=ctx.services.secrets,
             data_dir=getattr(ctx.services, "data_dir", None),
         )
     except PermissionError as exc:

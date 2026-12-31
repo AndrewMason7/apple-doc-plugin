@@ -274,6 +274,14 @@ test('Pure Hermes Settings: AppleDocsSettingsView renders clean index health, do
 	assert.ok(text.includes('118,255'), 'Must display 118,255 symbol count');
 	assert.ok(text.includes('49'), 'Must display 49 framework count');
 	assert.ok(
+		text.includes('Download 768-d Vectors'),
+		'Must expose 1-click GitHub Release 768-d vector hydration button in Settings',
+	);
+	assert.ok(
+		text.includes('GEMINI_API_KEY'),
+		'Must display Catalog Rule 11 Hermes profile secret status for GEMINI_API_KEY',
+	);
+	assert.ok(
 		text.includes('FoundationModels') && text.includes('SwiftUI'),
 		'Must render 49-framework coverage explorer',
 	);

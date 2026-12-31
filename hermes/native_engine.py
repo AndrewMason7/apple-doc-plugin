@@ -18,14 +18,17 @@ import copy
 import difflib
 import gzip
 import hashlib
+import heapq
 import io
 import ipaddress
 import json
 import logging
+import math
 import os
 import re
 import socket
 import sqlite3
+import struct
 import tempfile
 import threading
 import time
@@ -36,9 +39,35 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+try:
+    import numpy as _np  # type: ignore[import-not-found]
+except ImportError:
+    _np = None
+
 _logger = logging.getLogger(__name__)
 
 PLUGIN_VERSION = "1.1.0"
+VECTOR_RELEASE_URL = (
+    "https://github.com/AndrewMason7/apple-doc-plugin/releases/download/v1.1.0/apple-docs-vectors-768d.db.gz"
+)
+VECTOR_RELEASE_SHA256 = "c5042610019092d01587d32fe73b0ca996841abe27cea98d65f4a414c625467d"
+VECTOR_RELEASE_BYTE_SIZE = 273_904_139
+VECTOR_DIMENSIONS = 768
+VECTOR_BLOB_BYTES = VECTOR_DIMENSIONS * 4
+VECTOR_MRL_COARSE_DIMS = 64
+VECTOR_CHUNK_BYTES = 8 * 1024 * 1024  # 8 MiB (< Hermes HttpService 10 MiB per-request cap)
+_MAX_VECTOR_ARCHIVE_BYTES = 350 * 1024 * 1024
+_MAX_VECTOR_UNCOMPRESSED_BYTES = 600 * 1024 * 1024
+_ALLOWED_VECTOR_DOWNLOAD_HOSTS = frozenset({
+    "github.com",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
+})
+GEMINI_EMBED_URL = (
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent"
+)
+_STRUCT_768F = struct.Struct(f"<{VECTOR_DIMENSIONS}f")
+_STRUCT_64F = struct.Struct(f"<{VECTOR_MRL_COARSE_DIMS}f")
 # Frameworks with fewer symbols than this are cross-reference targets (a SwiftUI
 # page linking to WidgetKit), not frameworks whose documentation is indexed.
 # Mirrors `INDEXED_FRAMEWORK_MIN_SYMBOLS` in src/server/handlers/version.ts so
@@ -779,9 +808,20 @@ class AppleDocsNativeEngine:
         self._docc_neg_cache: "collections.OrderedDict[str, float]" = collections.OrderedDict()
         self._cache_lock = threading.Lock()
         self._build_lock = threading.Lock()
+        self._hydration_lock = threading.Lock()
+        self._hydration_state: Dict[str, Any] = {
+            "state": "idle",
+            "downloadedBytes": 0,
+            "totalBytes": VECTOR_RELEASE_BYTE_SIZE,
+            "percent": 0.0,
+            "importedCount": 0,
+            "error": "",
+        }
         self._verified_materialized: Dict[str, Tuple[str, int, int]] = {}
         self._stats_cache: Optional[Tuple[Tuple[str, int, int, int], float, Dict[str, Any]]] = None
         self._primary_titles_cache: Optional[Tuple[Tuple[str, int, int, int], List[str], Dict[str, str]]] = None
+        self._vector_index_cache: Optional[Tuple[Tuple[str, int, int, int], Dict[str, Any]]] = None
+        self._query_embed_cache: "collections.OrderedDict[str, Tuple[float, ...]]" = collections.OrderedDict()
         self._http_pool: Optional[concurrent.futures.ThreadPoolExecutor] = None
         self._local = threading.local()
         self._conns_lock = threading.Lock()
@@ -1248,6 +1288,8 @@ class AppleDocsNativeEngine:
             self._http_pool = None
             self._stats_cache = None
             self._primary_titles_cache = None
+            self._vector_index_cache = None
+            self._query_embed_cache.clear()
             self._docc_cache.clear()
             self._docc_neg_cache.clear()
 
@@ -1275,6 +1317,398 @@ class AppleDocsNativeEngine:
             return bool(stats.get("ok") and int(stats.get("semanticItemCount") or 0) > 0)
         except Exception:
             return False
+
+    def _invalidate_connections_and_caches(self) -> None:
+        with self._cache_lock:
+            self._stats_cache = None
+            self._vector_index_cache = None
+        with self._conns_lock:
+            self._conn_generation += 1
+            conns = [entry[1] for entry in self._conns.values()]
+            self._conns.clear()
+        self._local.conn_entry = None
+        for conn in conns:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def _set_hydration_state(self, **updates: Any) -> Dict[str, Any]:
+        with self._cache_lock:
+            self._hydration_state.update(updates)
+            return dict(self._hydration_state)
+
+    def get_hydration_status(self) -> Dict[str, Any]:
+        with self._cache_lock:
+            return dict(self._hydration_state)
+
+    @staticmethod
+    def _validate_vector_download_url(url: str, *, policy_service: Any = None) -> str:
+        parsed = urllib.parse.urlsplit(url)
+        host = (parsed.hostname or "").lower()
+        if (
+            parsed.scheme != "https"
+            or host not in _ALLOWED_VECTOR_DOWNLOAD_HOSTS
+            or parsed.port is not None
+            or parsed.username
+            or parsed.password
+            or parsed.fragment
+        ):
+            raise PermissionError(f"Disallowed vector download URL host: {host or 'invalid'}")
+        if policy_service is not None:
+            check_fetch = getattr(policy_service, "check_fetch", None)
+            if callable(check_fetch):
+                refusal = check_fetch(url)
+                if refusal is not None:
+                    raise PermissionError(str(refusal))
+        return url
+
+    @staticmethod
+    def _header_ci(headers: Any, name: str) -> str:
+        if not headers:
+            return ""
+        low = name.lower()
+        for k, v in dict(headers).items():
+            if str(k).lower() == low:
+                return str(v)
+        return ""
+
+    def hydrate_vectors(
+        self,
+        *,
+        http_service: Any,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
+        url: str = VECTOR_RELEASE_URL,
+        expected_sha256: Optional[str] = VECTOR_RELEASE_SHA256,
+        chunk_bytes: int = VECTOR_CHUNK_BYTES,
+        force: bool = False,
+    ) -> Dict[str, Any]:
+        """Download, SHA-256 verify, decompress, and import 768-d vectors in 8 MiB chunks."""
+        if http_service is None or not callable(getattr(http_service, "request", None)):
+            raise RuntimeError("Hermes HttpService is required to download vector bundle.")
+
+        target_db = self._resolve_active_db(policy_service=policy_service, data_dir=data_dir)
+        real_target_db = Path(os.path.realpath(str(target_db)))
+        work_dir = real_target_db.parent
+        if self._explicit_db_path is None:
+            real_cache_dir = Path(os.path.realpath(str(self._resolve_cache_dir(data_dir))))
+            if not _is_confined_path(real_target_db, real_cache_dir):
+                raise PermissionError("Refusing to write vectors outside profile data_dir.")
+            work_dir = real_cache_dir
+
+        stage_gz = work_dir / f"vectors.{os.getpid()}.{threading.get_ident()}.db.gz.tmp"
+        stage_db = work_dir / f"vectors.{os.getpid()}.{threading.get_ident()}.db.tmp"
+
+        if policy_service is not None:
+            check_write = getattr(policy_service, "check_write", None)
+            if callable(check_write):
+                for dest in (real_target_db, stage_gz, stage_db):
+                    refusal = check_write(str(dest))
+                    if refusal is not None:
+                        raise PermissionError(str(refusal))
+
+        self._validate_vector_download_url(url, policy_service=policy_service)
+
+        if not force:
+            existing = self.get_index_stats(policy_service=policy_service, data_dir=data_dir)
+            sem_existing = int(existing.get("semanticItemCount") or 0)
+            if sem_existing > 0:
+                self._set_hydration_state(
+                    state="ready",
+                    percent=100.0,
+                    importedCount=sem_existing,
+                    error="",
+                )
+                return {
+                    "ok": True,
+                    "alreadyHydrated": True,
+                    "importedCount": sem_existing,
+                    "totalVectors": sem_existing,
+                }
+
+        step_bytes = max(256, min(int(chunk_bytes or VECTOR_CHUNK_BYTES), VECTOR_CHUNK_BYTES))
+
+        with self._hydration_lock:
+            self._set_hydration_state(
+                state="downloading",
+                downloadedBytes=0,
+                totalBytes=VECTOR_RELEASE_BYTE_SIZE,
+                percent=0.0,
+                importedCount=0,
+                error="",
+            )
+            try:
+                def _resolve_cdn(entry_url: str) -> Tuple[str, Optional[Any]]:
+                    cur = entry_url
+                    for _ in range(3):
+                        self._validate_vector_download_url(cur, policy_service=policy_service)
+                        probe = http_service.request(
+                            "GET",
+                            cur,
+                            headers={
+                                "Range": f"bytes=0-{step_bytes - 1}",
+                                "Accept-Encoding": "identity",
+                                "User-Agent": f"Hermes-AppleDocsPlugin/{PLUGIN_VERSION}",
+                            },
+                            timeout=30.0,
+                        )
+                        st_code = int(getattr(probe, "status", 0) or 0)
+                        if st_code in (301, 302, 303, 307, 308):
+                            loc = self._header_ci(getattr(probe, "headers", {}), "location")
+                            if not loc:
+                                raise RuntimeError("Vector release redirect missing Location header.")
+                            cur = urllib.parse.urljoin(cur, loc)
+                            continue
+                        return cur, probe
+                    raise RuntimeError("Too many redirects resolving vector release asset.")
+
+                active_url, first_resp = _resolve_cdn(url)
+                hasher = hashlib.sha256()
+                offset = 0
+                total_bytes: Optional[int] = None
+
+                with open(stage_gz, "wb") as gz_out:
+                    pending_resp = first_resp
+                    refreshed_once = False
+                    while True:
+                        if pending_resp is not None:
+                            resp = pending_resp
+                            pending_resp = None
+                        else:
+                            end_byte = (
+                                min(offset + step_bytes - 1, total_bytes - 1)
+                                if total_bytes is not None
+                                else offset + step_bytes - 1
+                            )
+                            resp = http_service.request(
+                                "GET",
+                                active_url,
+                                headers={
+                                    "Range": f"bytes={offset}-{end_byte}",
+                                    "Accept-Encoding": "identity",
+                                    "User-Agent": f"Hermes-AppleDocsPlugin/{PLUGIN_VERSION}",
+                                },
+                                timeout=30.0,
+                            )
+
+                        st_code = int(getattr(resp, "status", 0) or 0)
+                        if st_code in (301, 302, 303, 307, 308, 401, 403) and not refreshed_once:
+                            refreshed_once = True
+                            active_url, _ = _resolve_cdn(url)
+                            continue
+
+                        body = bytes(getattr(resp, "body", b"") or b"")
+                        if st_code == 200 and offset == 0:
+                            if len(body) > _MAX_VECTOR_ARCHIVE_BYTES:
+                                raise ValueError("Vector archive exceeds maximum allowed byte size.")
+                            gz_out.write(body)
+                            hasher.update(body)
+                            offset = len(body)
+                            total_bytes = offset
+                            self._set_hydration_state(
+                                downloadedBytes=offset,
+                                totalBytes=max(total_bytes, 1),
+                                percent=100.0,
+                            )
+                            break
+
+                        if st_code != 206 or not body:
+                            raise RuntimeError(f"Unexpected HTTP {st_code} while streaming vector chunks.")
+
+                        cr = self._header_ci(getattr(resp, "headers", {}), "content-range")
+                        if "/" in cr:
+                            total_part = cr.rsplit("/", 1)[-1].strip()
+                            if total_part.isdigit():
+                                parsed_total = int(total_part)
+                                if parsed_total <= 0 or parsed_total > _MAX_VECTOR_ARCHIVE_BYTES:
+                                    raise ValueError("Vector archive Content-Range exceeds safety cap.")
+                                total_bytes = parsed_total
+
+                        if total_bytes is None:
+                            raise RuntimeError("Missing total size in Content-Range header.")
+
+                        if offset + len(body) > total_bytes:
+                            raise ValueError("Received more bytes than declared by Content-Range.")
+
+                        gz_out.write(body)
+                        hasher.update(body)
+                        offset += len(body)
+                        pct = round((offset / total_bytes) * 100.0, 1)
+                        self._set_hydration_state(
+                            state="downloading",
+                            downloadedBytes=offset,
+                            totalBytes=total_bytes,
+                            percent=pct,
+                        )
+                        if offset >= total_bytes:
+                            break
+
+                self._set_hydration_state(state="verifying")
+                actual_sha = hasher.hexdigest()
+                if expected_sha256 and actual_sha.lower() != expected_sha256.lower():
+                    raise ValueError(
+                        f"Vector archive SHA-256 mismatch: expected {expected_sha256}, got {actual_sha}"
+                    )
+
+                inflated_total = 0
+                with gzip.open(stage_gz, "rb") as gz_in, open(stage_db, "wb") as db_out:
+                    while True:
+                        piece = gz_in.read(256 * 1024)
+                        if not piece:
+                            break
+                        inflated_total += len(piece)
+                        if inflated_total > _MAX_VECTOR_UNCOMPRESSED_BYTES:
+                            raise ValueError("Decompressed vector SQLite file exceeds safety cap.")
+                        db_out.write(piece)
+
+                try:
+                    stage_gz.unlink()
+                except OSError:
+                    pass
+
+                self._set_hydration_state(state="importing")
+                imported = 0
+                with self._build_lock:
+                    self._invalidate_connections_and_caches()
+                    conn = sqlite3.connect(str(real_target_db), timeout=30.0)
+                    try:
+                        conn.execute("ATTACH DATABASE ? AS vec_src", (str(stage_db),))
+                        try:
+                            conn.execute("BEGIN")
+                            conn.execute("DELETE FROM main.semantic_items")
+                            conn.execute(
+                                """
+                                INSERT OR REPLACE INTO main.semantic_items
+                                    (id, framework, title, kind, summary, path, embedding, media_url, media_type)
+                                SELECT id, framework, title, kind, summary, path, embedding, media_url, media_type
+                                FROM vec_src.semantic_items
+                                WHERE length(embedding) = ?
+                                """,
+                                (VECTOR_BLOB_BYTES,),
+                            )
+                            imported = int(
+                                conn.execute("SELECT COUNT(*) FROM main.semantic_items").fetchone()[0] or 0
+                            )
+                            conn.executemany(
+                                "INSERT OR REPLACE INTO main.meta (key, value) VALUES (?, ?)",
+                                [
+                                    ("has_embeddings", "true" if imported > 0 else "false"),
+                                    ("semantic_item_count", str(imported)),
+                                    ("embedding_model", "gemini-embedding-2"),
+                                    ("embedding_dimensions", str(VECTOR_DIMENSIONS)),
+                                ],
+                            )
+                            conn.commit()
+                        finally:
+                            try:
+                                conn.execute("DETACH DATABASE vec_src")
+                            except sqlite3.Error:
+                                pass
+                    finally:
+                        conn.close()
+                    st = real_target_db.stat()
+                    manifest = self._read_corpus_manifest(policy_service=policy_service)
+                    if manifest is not None:
+                        self._verified_materialized[str(real_target_db)] = (
+                            str(manifest["corpusSha256"]),
+                            st.st_mtime_ns,
+                            st.st_size,
+                        )
+                    self._invalidate_connections_and_caches()
+
+                self._set_hydration_state(
+                    state="ready",
+                    downloadedBytes=offset,
+                    totalBytes=total_bytes or offset,
+                    percent=100.0,
+                    importedCount=imported,
+                    error="",
+                )
+                return {
+                    "ok": True,
+                    "alreadyHydrated": False,
+                    "importedCount": imported,
+                    "totalVectors": imported,
+                    "sha256": actual_sha,
+                }
+            except Exception as exc:
+                self._set_hydration_state(
+                    state="error",
+                    error=_truncate_text(_neutralize_directives(str(exc)), 240),
+                )
+                raise
+            finally:
+                for tmp_file in (stage_gz, stage_db):
+                    try:
+                        if tmp_file.exists():
+                            tmp_file.unlink()
+                    except OSError:
+                        pass
+
+    def start_vector_hydration(
+        self,
+        *,
+        http_service: Any,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
+        force: bool = False,
+    ) -> Dict[str, Any]:
+        """Validate policy synchronously, then run 261 MB vector hydration in a background worker."""
+        current = self.get_hydration_status()
+        if current.get("state") in ("downloading", "verifying", "importing"):
+            return current
+
+        if http_service is None or not callable(getattr(http_service, "request", None)):
+            raise RuntimeError("Hermes HttpService is required to download vector bundle.")
+
+        target_db = self._resolve_active_db(policy_service=policy_service, data_dir=data_dir)
+        real_target_db = Path(os.path.realpath(str(target_db)))
+        if policy_service is not None:
+            check_write = getattr(policy_service, "check_write", None)
+            if callable(check_write):
+                refusal = check_write(str(real_target_db))
+                if refusal is not None:
+                    raise PermissionError(str(refusal))
+        self._validate_vector_download_url(VECTOR_RELEASE_URL, policy_service=policy_service)
+
+        if not force:
+            stats = self.get_index_stats(policy_service=policy_service, data_dir=data_dir)
+            sem_count = int(stats.get("semanticItemCount") or 0)
+            if sem_count > 0:
+                return self._set_hydration_state(
+                    state="ready",
+                    percent=100.0,
+                    importedCount=sem_count,
+                    error="",
+                )
+
+        self._set_hydration_state(
+            state="downloading",
+            downloadedBytes=0,
+            totalBytes=VECTOR_RELEASE_BYTE_SIZE,
+            percent=0.0,
+            importedCount=0,
+            error="",
+        )
+
+        def _worker() -> None:
+            try:
+                self.hydrate_vectors(
+                    http_service=http_service,
+                    policy_service=policy_service,
+                    data_dir=data_dir,
+                    force=force,
+                )
+            except Exception:
+                _logger.warning("Background vector hydration failed", exc_info=True)
+
+        threading.Thread(
+            target=_worker,
+            name="apple_docs_vector_hydration",
+            daemon=True,
+        ).start()
+        return self.get_hydration_status()
 
     @staticmethod
     def _clone_stats(stats: Dict[str, Any]) -> Dict[str, Any]:
@@ -1563,9 +1997,9 @@ class AppleDocsNativeEngine:
                 f"- **`vec_items` (768-d cosine):** {vec_rows}",
                 f"- **`semantic_items` table rows:** {'present' if 'semantic_items' in schema['tables'] else 'absent'}",
                 (
-                    "- **To hydrate:** `npm run download-vectors` (bundled offline artifact, gzip + SHA-256; "
-                    "requires `npm run build` first) or `npm run embed-index` with `GEMINI_API_KEY` set. "
-                    "Vectors land in `data/apple-docs.runtime.db`, never in the shipped read-only index."
+                    "- **To hydrate:** Run `/apple-docs vectors` (or click **Download 768-d Vectors** in "
+                    "Hermes Settings → Plugins → Apple Docs) to stream and SHA-256-verify the GitHub Release "
+                    "vector bundle into `plugin-data/apple-docs.db`."
                 ),
             ]
         )
@@ -1786,6 +2220,234 @@ class AppleDocsNativeEngine:
             "results": results[:limit],
         }
 
+    def _embed_query_gemini(
+        self,
+        raw_q: str,
+        *,
+        http_service: Any = None,
+        policy_service: Any = None,
+        secrets_service: Any = None,
+    ) -> Optional[Tuple[float, ...]]:
+        """Embed query with gemini-embedding-2 (768-d) via Hermes HttpService + SecretsReader."""
+        if http_service is None or not callable(getattr(http_service, "request", None)):
+            return None
+        if secrets_service is None or not callable(getattr(secrets_service, "get", None)):
+            return None
+        try:
+            api_key = secrets_service.get("GEMINI_API_KEY")
+        except Exception:
+            api_key = None
+        if not api_key or not str(api_key).strip():
+            return None
+
+        if policy_service is not None:
+            check_fetch = getattr(policy_service, "check_fetch", None)
+            if callable(check_fetch):
+                try:
+                    if check_fetch(GEMINI_EMBED_URL) is not None:
+                        return None
+                except Exception:
+                    return None
+
+        norm_key = raw_q.strip()[:512]
+        if not norm_key:
+            return None
+
+        with self._cache_lock:
+            cached = self._query_embed_cache.get(norm_key)
+            if cached is not None:
+                self._query_embed_cache.move_to_end(norm_key)
+                return cached
+
+        payload = {
+            "model": "models/gemini-embedding-2",
+            "content": {"parts": [{"text": f"task: search result | query: {norm_key}"}]},
+            "outputDimensionality": VECTOR_DIMENSIONS,
+        }
+        try:
+            resp = http_service.request(
+                "POST",
+                GEMINI_EMBED_URL,
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": str(api_key).strip(),
+                    "User-Agent": f"Hermes-AppleDocsPlugin/{PLUGIN_VERSION}",
+                },
+                json=payload,
+                timeout=4.0,
+            )
+            if int(getattr(resp, "status", 0) or 0) != 200:
+                return None
+            data = json.loads(bytes(getattr(resp, "body", b"") or b"").decode("utf-8", errors="replace"))
+            values = data.get("embedding", {}).get("values") if isinstance(data, dict) else None
+            if not isinstance(values, list) or len(values) != VECTOR_DIMENSIONS:
+                return None
+            floats = [float(v) for v in values]
+            norm = math.sqrt(math.sumprod(floats, floats))
+            if norm <= 1e-12:
+                return None
+            unit = tuple(v / norm for v in floats)
+        except Exception:
+            return None
+
+        with self._cache_lock:
+            self._query_embed_cache[norm_key] = unit
+            self._query_embed_cache.move_to_end(norm_key)
+            while len(self._query_embed_cache) > 64:
+                self._query_embed_cache.popitem(last=False)
+        return unit
+
+    def _get_vector_index(
+        self,
+        conn: sqlite3.Connection,
+        resolved_db: Path,
+    ) -> Optional[Dict[str, Any]]:
+        fp = self._db_fingerprint(resolved_db)
+        with self._cache_lock:
+            if self._vector_index_cache is not None and self._vector_index_cache[0] == fp:
+                return self._vector_index_cache[1]
+
+        meta_row = conn.execute(
+            "SELECT value FROM meta WHERE key = 'semantic_item_count'"
+        ).fetchone()
+        sem_count = int((meta_row["value"] if meta_row else 0) or 0)
+        if sem_count <= 0:
+            return None
+
+        rows = conn.execute(
+            "SELECT id, framework, embedding FROM semantic_items WHERE length(embedding) = ?",
+            (VECTOR_BLOB_BYTES,),
+        ).fetchall()
+        if not rows:
+            return None
+
+        ids: List[str] = []
+        by_fw: Dict[str, List[int]] = collections.defaultdict(list)
+
+        if _np is not None:
+            mat = _np.empty((len(rows), VECTOR_DIMENSIONS), dtype="<f4")
+            for idx, r in enumerate(rows):
+                ids.append(r["id"])
+                by_fw[(r["framework"] or "").lower()].append(idx)
+                mat[idx] = _np.frombuffer(r["embedding"], dtype="<f4")
+            entry: Dict[str, Any] = {"ids": ids, "by_fw": dict(by_fw), "np_matrix": mat}
+        else:
+            unpack_coarse = _STRUCT_64F.unpack_from
+            sumprod = math.sumprod
+            sqrt = math.sqrt
+            coarse_vecs: List[Tuple[float, ...]] = []
+            for idx, r in enumerate(rows):
+                ids.append(r["id"])
+                by_fw[(r["framework"] or "").lower()].append(idx)
+                cv = unpack_coarse(r["embedding"])
+                cn = sqrt(sumprod(cv, cv)) or 1.0
+                inv = 1.0 / cn
+                coarse_vecs.append(tuple(x * inv for x in cv))
+            entry = {"ids": ids, "by_fw": dict(by_fw), "coarse_64d": coarse_vecs}
+
+        with self._cache_lock:
+            self._vector_index_cache = (fp, entry)
+        return entry
+
+    def _search_dense_vectors(
+        self,
+        query_vec: Tuple[float, ...],
+        *,
+        framework: Optional[str] = None,
+        platform: Optional[str] = None,
+        symbol_type: Optional[str] = None,
+        limit: int = 25,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
+    ) -> List[Dict[str, Any]]:
+        resolved_db = self._resolve_active_db(policy_service=policy_service, data_dir=data_dir)
+        with self._connect(policy_service=policy_service, data_dir=data_dir) as conn:
+            vec_idx = self._get_vector_index(conn, resolved_db)
+            if vec_idx is None:
+                return []
+
+            ids: List[str] = vec_idx["ids"]
+            if framework and framework.strip():
+                cand_indices = vec_idx["by_fw"].get(framework.strip().lower(), [])
+                if not cand_indices:
+                    return []
+            else:
+                cand_indices = list(range(len(ids)))
+
+            top_k_rerank = min(len(cand_indices), max(limit * 16, 512))
+            if "np_matrix" in vec_idx and _np is not None:
+                mat = vec_idx["np_matrix"]
+                q_arr = _np.asarray(query_vec, dtype="<f4")
+                if len(cand_indices) == len(ids):
+                    scores_arr = mat @ q_arr
+                    if top_k_rerank < len(ids):
+                        part = _np.argpartition(scores_arr, -top_k_rerank)[-top_k_rerank:]
+                        ordered = part[_np.argsort(scores_arr[part])[::-1]]
+                    else:
+                        ordered = _np.argsort(scores_arr)[::-1]
+                    ranked_pairs = [(float(scores_arr[int(i)]), ids[int(i)]) for i in ordered[: limit * 4]]
+                else:
+                    sub_idx = _np.asarray(cand_indices, dtype=_np.int32)
+                    scores_arr = mat[sub_idx] @ q_arr
+                    order = _np.argsort(scores_arr)[::-1][: limit * 4]
+                    ranked_pairs = [(float(scores_arr[int(j)]), ids[int(sub_idx[int(j)])]) for j in order]
+            else:
+                coarse_vecs = vec_idx["coarse_64d"]
+                sumprod = math.sumprod
+                q64_raw = query_vec[:VECTOR_MRL_COARSE_DIMS]
+                q64_norm = math.sqrt(sumprod(q64_raw, q64_raw)) or 1.0
+                q64 = tuple(x / q64_norm for x in q64_raw)
+                top_coarse = heapq.nlargest(
+                    top_k_rerank,
+                    cand_indices,
+                    lambda i: sumprod(q64, coarse_vecs[i]),
+                )
+                cand_ids = [ids[i] for i in top_coarse]
+                placeholders = ", ".join("?" for _ in cand_ids)
+                blob_rows = conn.execute(
+                    f"SELECT id, embedding FROM semantic_items WHERE id IN ({placeholders})",
+                    cand_ids,
+                ).fetchall()
+                unpack768 = _STRUCT_768F.unpack
+                exact_scored = [
+                    (sumprod(query_vec, unpack768(r["embedding"])), r["id"])
+                    for r in blob_rows
+                ]
+                exact_scored.sort(key=lambda p: p[0], reverse=True)
+                ranked_pairs = exact_scored[: limit * 4]
+
+            if not ranked_pairs:
+                return []
+
+            score_by_vec_id = {vid: sc for sc, vid in ranked_pairs}
+            ordered_vec_ids = [vid for _, vid in ranked_pairs]
+            ph = ", ".join("?" for _ in ordered_vec_ids)
+            clauses, filter_params = self._apply_filters_sql(framework, platform, symbol_type, alias="s")
+            where_extra = (" AND " + " AND ".join(clauses)) if clauses else ""
+
+            joined = conn.execute(
+                f"""
+                SELECT si.id AS vec_id, s.id, s.framework, s.title, s.kind, s.abstract, s.path, s.platforms, s.is_primary_type
+                FROM semantic_items si
+                JOIN symbols s ON s.path = si.path
+                WHERE si.id IN ({ph}) {where_extra}
+                """,
+                [*ordered_vec_ids, *filter_params],
+            ).fetchall()
+            row_by_vec_id = {r["vec_id"]: r for r in joined}
+
+            hits: List[Dict[str, Any]] = []
+            seen_sym_ids: set[str] = set()
+            for vid in ordered_vec_ids:
+                row = row_by_vec_id.get(vid)
+                if row is None or row["id"] in seen_sym_ids:
+                    continue
+                seen_sym_ids.add(row["id"])
+                hits.append(self._row_to_item(row, source="vector", score=score_by_vec_id[vid]))
+                if len(hits) >= limit:
+                    break
+            return hits
+
     def semantic_search_data(
         self,
         query: str,
@@ -1794,10 +2456,12 @@ class AppleDocsNativeEngine:
         symbol_type: Optional[str] = None,
         max_results: int = 20,
         *,
+        http_service: Any = None,
         policy_service: Any = None,
+        secrets_service: Any = None,
         data_dir: Optional[Path] = None,
     ) -> Dict[str, Any]:
-        """Hybrid Cross-Framework Idiom + Behavioral Intent + FTS5 Reciprocal Rank Fusion (k=60)."""
+        """Hybrid 768-d Vector + Cross-Framework Idiom + FTS5 Reciprocal Rank Fusion (k=60)."""
         t0 = time.perf_counter()
         raw_q = (query or "").strip()
         limit = min(max(int(max_results or 20), 1), 100)
@@ -1809,6 +2473,33 @@ class AppleDocsNativeEngine:
         items_by_id: Dict[str, Dict[str, Any]] = {}
         sources_by_id: Dict[str, set[str]] = collections.defaultdict(set)
         k_rrf = 60.0
+        used_dense_vectors = False
+
+        stats = self.get_index_stats(policy_service=policy_service, data_dir=data_dir)
+        if int(stats.get("semanticItemCount") or 0) > 0:
+            q_vec = self._embed_query_gemini(
+                raw_q,
+                http_service=http_service,
+                policy_service=policy_service,
+                secrets_service=secrets_service,
+            )
+            if q_vec is not None:
+                vec_hits = self._search_dense_vectors(
+                    q_vec,
+                    framework=framework,
+                    platform=platform,
+                    symbol_type=symbol_type,
+                    limit=max(limit * 2, 30),
+                    policy_service=policy_service,
+                    data_dir=data_dir,
+                )
+                if vec_hits:
+                    used_dense_vectors = True
+                    for idx, item in enumerate(vec_hits):
+                        sid = item["id"]
+                        rrf_scores[sid] += 1.45 * (1.0 / (k_rrf + idx + 1))
+                        items_by_id.setdefault(sid, item)
+                        sources_by_id[sid].add("vector")
 
         if expansion["lookupTokens"]:
             for rank_group_idx, token in enumerate(expansion["lookupTokens"][:6]):
@@ -1861,9 +2552,14 @@ class AppleDocsNativeEngine:
             entry["score"] = round(rrf_scores[sid], 5)
             fused.append(entry)
 
+        search_mode = (
+            "hybrid-768d-rrf"
+            if used_dense_vectors
+            else ("hybrid-idiom-rrf" if expansion["hasExpansion"] else "fts5-bm25")
+        )
         return {
             "query": raw_q,
-            "mode": "hybrid-idiom-rrf" if expansion["hasExpansion"] else "fts5-bm25",
+            "mode": search_mode,
             "latencyMs": round((time.perf_counter() - t0) * 1000, 2),
             "expansion": {
                 "hasExpansion": expansion["hasExpansion"],

@@ -53,6 +53,7 @@ class TestHermesRegistration(unittest.TestCase):
                 "apple-docs search",
                 "apple-docs idiom",
                 "apple-docs doc",
+                "apple-docs vectors",
             },
         )
 

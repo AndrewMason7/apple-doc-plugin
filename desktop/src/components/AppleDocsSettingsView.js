@@ -15,6 +15,7 @@ import {
 	SegmentedControl,
 	StatusDot,
 	Switch,
+	useMutation,
 	useQuery,
 } from '@hermes/plugin-sdk';
 import { jsx, jsxs } from 'react/jsx-runtime';
@@ -25,7 +26,11 @@ import {
 } from '../data/constants.js';
 import { FALLBACK_STATS } from '../data/fallbacks.js';
 import { AppleDocsBrandMark } from './AppleDocsBrandMark.js';
-import { fetchPluginStatus } from '../services/search-service.js';
+import {
+	fetchPluginStatus,
+	fetchPluginVectorsStatus,
+	triggerPluginVectorHydration,
+} from '../services/search-service.js';
 import {
 	clearRecentSymbols,
 	loadDockPrefs,
@@ -72,16 +77,75 @@ export function AppleDocsSettingsView({ ctx }) {
 	const statusQuery = useQuery({
 		queryKey: [PLUGIN_ID, 'status'],
 		queryFn: ({ signal } = {}) => fetchPluginStatus(ctx, { signal }),
-		staleTime: 30_000,
+		staleTime: 10_000,
+	});
+
+	const [pollingHydration, setPollingHydration] = useState(false);
+
+	const vectorsPollQuery = useQuery({
+		queryKey: [PLUGIN_ID, 'vectors-status'],
+		queryFn: ({ signal } = {}) => fetchPluginVectorsStatus(ctx, { signal }),
+		enabled: pollingHydration,
+		refetchInterval: pollingHydration ? 1200 : false,
+	});
+
+	const hydrateMutation = useMutation({
+		mutationFn: async ({ force = false } = {}) => {
+			setPollingHydration(true);
+			const res = await triggerPluginVectorHydration(ctx, { force });
+			return res;
+		},
+		onError: () => {
+			setPollingHydration(false);
+			safeNotify('Could not start 768-d vector download', 'error');
+		},
 	});
 
 	const activeStats = statusQuery.data?.stats || FALLBACK_STATS;
 	const apiLive = Boolean(statusQuery.data?.apiLive);
+	const polled = vectorsPollQuery.data;
+	const hydration =
+		polled?.hydration ||
+		hydrateMutation.data?.hydration ||
+		activeStats.hydration ||
+		null;
+	const hydrationState = hydration?.state || 'idle';
+	const isHydrating =
+		hydrationState === 'downloading' ||
+		hydrationState === 'verifying' ||
+		hydrationState === 'importing';
+
+	useEffect(() => {
+		if (isHydrating && !pollingHydration) {
+			setPollingHydration(true);
+		} else if (
+			pollingHydration &&
+			(hydrationState === 'ready' || hydrationState === 'error')
+		) {
+			setPollingHydration(false);
+			if (typeof statusQuery.refetch === 'function') {
+				statusQuery.refetch();
+			}
+		}
+	}, [isHydrating, pollingHydration, hydrationState]);
+
+	const semanticCount = Number(
+		polled?.semanticItemCount ??
+			(hydrationState === 'ready' ? hydration?.importedCount : null) ??
+			activeStats.semanticItemCount ??
+			0,
+	);
+	const hasGeminiKey = Boolean(
+		polled?.hasGeminiKey ?? activeStats.hasGeminiKey ?? false,
+	);
+	const releaseSizeMb = Number(activeStats.vectorReleaseSizeMb || 261.2);
 	const symbolCount = activeStats.symbolCount || FALLBACK_STATS.symbolCount;
 	const frameworkCount =
 		activeStats.frameworkCount || FALLBACK_STATS.frameworkCount;
-	const latencyLabel =
-		typeof activeStats.latencyMs === 'number' && activeStats.latencyMs > 0
+	const isVectorActive = semanticCount > 0 && hasGeminiKey;
+	const latencyLabel = isVectorActive
+		? '768-d RRF'
+		: typeof activeStats.latencyMs === 'number' && activeStats.latencyMs > 0
 			? `${activeStats.latencyMs} ms`
 			: '<5 ms';
 
@@ -202,7 +266,139 @@ export function AppleDocsSettingsView({ ctx }) {
 					}),
 					jsx(StatTile, {
 						value: latencyLabel,
-						label: 'FTS5 + Idiom RRF',
+						label: isVectorActive ? 'Gemini Embedding 2' : 'FTS5 + Idiom RRF',
+					}),
+				],
+			}),
+
+			// 768-d Dense Semantic Vectors (GitHub Release Hydration + Hermes Profile Secret Status)
+			jsxs('div', {
+				className: 'flex flex-col gap-2',
+				children: [
+					jsx('div', {
+						className: 'px-1',
+						children: jsx('span', {
+							className:
+								'text-[10.5px] font-medium uppercase tracking-wider text-(--ui-text-tertiary)',
+							children: '768-d Semantic Vectors (Gemini Embedding 2)',
+						}),
+					}),
+					jsxs('div', {
+						className:
+							'rounded-2xl bg-(--ui-bg-input)/25 px-4 py-3.5 flex flex-col gap-3',
+						children: [
+							jsxs('div', {
+								className: 'flex items-center justify-between gap-3 flex-wrap',
+								children: [
+									jsxs('div', {
+										className: 'flex flex-col gap-0.5 min-w-0',
+										children: [
+											jsxs('div', {
+												className: 'flex items-center gap-1.5',
+												children: [
+													jsx(StatusDot, {
+														tone:
+															semanticCount > 0
+																? 'good'
+																: isHydrating
+																	? 'warn'
+																	: 'muted',
+													}),
+													jsx('span', {
+														className:
+															'text-xs font-medium text-(--ui-text-primary)',
+														children:
+															semanticCount > 0
+																? `${semanticCount.toLocaleString()} vectors hydrated (768-d)`
+																: isHydrating
+																	? hydrationState === 'verifying'
+																		? 'Verifying SHA-256 checksum…'
+																		: hydrationState === 'importing'
+																			? 'Importing 118,255 vectors into SQLite…'
+																			: `Downloading ${Number(hydration?.percent || 0).toFixed(1)}% · ${(Number(hydration?.downloadedBytes || 0) / (1024 * 1024)).toFixed(1)} / ${releaseSizeMb} MB`
+																	: `Optional 768-d vector layer (${releaseSizeMb} MB GitHub Release)`,
+													}),
+												],
+											}),
+											jsx('span', {
+												className: 'text-[11px] text-(--ui-text-tertiary)',
+												children:
+													semanticCount > 0
+														? 'Fuses 768-d Gemini Embedding 2 cosine similarity with Cross-Framework Idioms and FTS5 BM25.'
+														: 'Streams in 8 MiB HTTP Range chunks, verifies pinned SHA-256, and hydrates profile apple-docs.db.',
+											}),
+										],
+									}),
+									semanticCount > 0
+										? jsx(Button, {
+												size: 'xs',
+												variant: 'ghost',
+												disabled: isHydrating || hydrateMutation.isPending,
+												onClick: () => {
+													safeHaptic('tap');
+													hydrateMutation.mutate({ force: true });
+												},
+												children: 'Re-download',
+											})
+										: jsx(Button, {
+												size: 'xs',
+												variant: 'secondary',
+												disabled: isHydrating || hydrateMutation.isPending,
+												onClick: () => {
+													safeHaptic('tap');
+													hydrateMutation.mutate({ force: false });
+												},
+												children: isHydrating
+													? 'Downloading…'
+													: 'Download 768-d Vectors',
+											}),
+								],
+							}),
+
+							isHydrating
+								? jsx('div', {
+										className:
+											'w-full h-1.5 rounded-full bg-(--ui-bg-input)/60 overflow-hidden',
+										children: jsx('div', {
+											className:
+												'h-full bg-(--ui-accent) transition-all duration-300',
+											style: {
+												width: `${Math.max(4, Math.min(100, Number(hydration?.percent || 4)))}%`,
+											},
+										}),
+									})
+								: null,
+
+							hydrationState === 'error' && hydration?.error
+								? jsx('div', {
+										className: 'text-[11px] text-(--ui-accent)',
+										children: `Download error: ${hydration.error}`,
+									})
+								: null,
+
+							jsxs('div', {
+								className: 'flex items-center justify-between gap-3 flex-wrap',
+								children: [
+									jsxs('div', {
+										className: 'flex items-center gap-1.5 min-w-0',
+										children: [
+											jsx(StatusDot, {
+												tone: hasGeminiKey ? 'good' : 'muted',
+											}),
+											jsx('span', {
+												className: 'text-[11px] text-(--ui-text-secondary)',
+												children: hasGeminiKey
+													? 'GEMINI_API_KEY detected in Hermes profile secrets'
+													: 'GEMINI_API_KEY not set in Hermes profile (offline FTS5 + Idiom RRF remains active)',
+											}),
+										],
+									}),
+									jsx(CopyButton, {
+										text: '/apple-docs vectors',
+									}),
+								],
+							}),
+						],
 					}),
 				],
 			}),
