@@ -3,10 +3,10 @@
  *
  * Surfaces contributed strictly via `@hermes/plugin-sdk`:
  *  1. Workspace Page (`ROUTES_AREA`: `/apple-docs`) + Sidebar Nav (`SIDEBAR_NAV_AREA`)
- *     - 95.9k Symbol & DocC Explorer
+ *     - 118.3k Symbol & DocC Explorer
  *     - Cross-Framework Idiom Rosetta Stone (React / Web CSS / Android Kotlin -> SwiftUI & Swift 6)
  *     - Swift / Xcode Compiler Diagnostic Grounding Lab (live simulator for `transform_terminal_output`)
- *     - 30-Framework Index Coverage & 1-Click Judge Showcase
+ *     - 49-Framework Index Coverage & 1-Click Judge Showcase
  *  2. Dockable Right Inspector Pane (`PANES_AREA`: quick Apple API lookup beside chat)
  *  3. Inline Transcript Directive (`TRANSCRIPT_DIRECTIVE_AREA`: `::apple-doc{...}` rich API cards in chat)
  *  4. Statusbar Readiness Chip (`STATUSBAR_AREAS.right`) + Command Palette (`PALETTE_AREA`)

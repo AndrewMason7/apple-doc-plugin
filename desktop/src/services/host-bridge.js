@@ -55,17 +55,22 @@ const ALLOWED_EXTERNAL_HOSTS = new Set([
 	'aistudio.google.com',
 ]);
 
+const SAFE_APPLE_DOC_PATH_RE =
+	/^\/(?:documentation|tutorials)\/[a-zA-Z0-9/_().:-]+$/;
+
+const CONTROL_OR_FORMAT_CHAR_RE = /[\p{Cc}\p{Cf}]/u;
+
 export function isSafeAppleDocPath(rawPath) {
 	if (typeof rawPath !== 'string') return false;
+	if (CONTROL_OR_FORMAT_CHAR_RE.test(rawPath)) return false;
 	const trimmed = rawPath.trim();
-	if (
-		!trimmed.startsWith('/documentation/') &&
-		!trimmed.startsWith('/tutorials/')
-	) {
+	if (trimmed.length > 512) return false;
+	if (!SAFE_APPLE_DOC_PATH_RE.test(trimmed)) {
 		return false;
 	}
 	if (
 		trimmed.includes('..') ||
+		trimmed.includes('%') ||
 		trimmed.includes('?') ||
 		trimmed.includes('#') ||
 		trimmed.includes('\\') ||
@@ -99,17 +104,16 @@ export function safeOpenExternal(ctx, url) {
 		if (parsed.protocol !== 'https:') {
 			return false;
 		}
+		if (parsed.username || parsed.password || parsed.port) {
+			return false;
+		}
 		const hostName = parsed.hostname.toLowerCase();
 		if (!ALLOWED_EXTERNAL_HOSTS.has(hostName)) {
 			return false;
 		}
 		if (hostName === 'developer.apple.com') {
 			const pathname = parsed.pathname || '/';
-			const allowedPath =
-				pathname === '/' ||
-				pathname.startsWith('/documentation/') ||
-				pathname.startsWith('/tutorials/');
-			if (!allowedPath) {
+			if (pathname !== '/' && !isSafeAppleDocPath(pathname)) {
 				return false;
 			}
 		}

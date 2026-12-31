@@ -49,10 +49,10 @@ const HEADER = `/**
  *
  * Surfaces contributed strictly via \`@hermes/plugin-sdk\`:
  *  1. Workspace Page (\`ROUTES_AREA\`: \`/apple-docs\`) + Sidebar Nav (\`SIDEBAR_NAV_AREA\`)
- *     - 95.9k Symbol & DocC Explorer
+ *     - 118.3k Symbol & DocC Explorer
  *     - Cross-Framework Idiom Rosetta Stone (React / Web CSS / Android Kotlin -> SwiftUI & Swift 6)
  *     - Swift / Xcode Compiler Diagnostic Grounding Lab (live simulator for \`transform_terminal_output\`)
- *     - 30-Framework Index Coverage & 1-Click Judge Showcase
+ *     - 49-Framework Index Coverage & 1-Click Judge Showcase
  *  2. Semantic Search & Embeddings Configuration Page (\`ROUTES_AREA\`: \`/apple-docs/semantic\` & \`SETTINGS_PLUGINS_AREA\`)
  *     - In-process local GGUF / Apple Silicon Metal GPU acceleration
  *     - Hermes profile secret guidance (Catalog Rule 11 compliant)

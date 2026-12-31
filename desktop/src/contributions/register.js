@@ -24,8 +24,10 @@ import {
 	safeOpenPane,
 	sendDemoCommandInChat,
 } from '../services/host-bridge.js';
+import { clearSemanticConfigListeners } from '../services/semantic-config-service.js';
 
 function runDisposers(disposers) {
+	clearSemanticConfigListeners();
 	for (const dispose of disposers) {
 		try {
 			if (typeof dispose === 'function') dispose();

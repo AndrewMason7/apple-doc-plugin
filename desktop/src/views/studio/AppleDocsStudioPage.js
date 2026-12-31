@@ -50,7 +50,7 @@ export function AppleDocsStudioPage({ ctx }) {
 
 	const [ecoFilter, setEcoFilter] = useState('all');
 
-	const debouncedQuery = useDebouncedValue(query, 160);
+	const debouncedQuery = useDebouncedValue(query, 160, ctx);
 	const hasQuery = Boolean(debouncedQuery.trim() || frameworkFilter);
 
 	const statusQuery = useQuery({
@@ -177,7 +177,7 @@ export function AppleDocsStudioPage({ ctx }) {
 														tone: apiLive ? 'good' : 'muted',
 													}),
 													apiLive
-														? `${(stats.symbolCount || 95899).toLocaleString()} live`
+														? `${(stats.symbolCount || 118255).toLocaleString()} live`
 														: 'Offline index',
 												],
 											}),
@@ -458,7 +458,7 @@ export function AppleDocsStudioPage({ ctx }) {
 												jsx('p', {
 													className: 'text-xs text-(--ui-text-tertiary)',
 													children:
-														'Click any React, Web CSS, or Android/Kotlin concept to inspect its verified Swift 6 / SwiftUI equivalent in the 95.9k symbol index.',
+														'Click any React, Web CSS, or Android/Kotlin concept to inspect its verified Swift 6 / SwiftUI equivalent in the 118.3k symbol index.',
 												}),
 											],
 										}),
@@ -588,11 +588,11 @@ export function AppleDocsStudioPage({ ctx }) {
 									children: [
 										{
 											label: 'Offline Symbols',
-											val: (stats.symbolCount || 95899).toLocaleString(),
+											val: (stats.symbolCount || 118255).toLocaleString(),
 										},
 										{
 											label: 'Apple Frameworks',
-											val: String(stats.frameworkCount || 30),
+											val: String(stats.frameworkCount || 49),
 										},
 										{
 											label: 'Cross-Framework Idioms',

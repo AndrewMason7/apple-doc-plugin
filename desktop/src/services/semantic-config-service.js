@@ -7,8 +7,10 @@ import { DEFAULT_SEMANTIC_CONFIG } from '../data/constants.js';
 const STORAGE_KEY = 'semanticConfig';
 const semanticConfigListeners = new Set();
 
+const CONTROL_OR_FORMAT_RE = /[\p{Cc}\p{Cf}]/gu;
+
 function stripControlChars(value) {
-	return String(value ?? '').replace(/[\r\n\x00-\x1f\x7f]/g, '');
+	return String(value ?? '').replace(CONTROL_OR_FORMAT_RE, '');
 }
 
 function posixSingleQuote(value) {
@@ -50,6 +52,10 @@ export function subscribeSemanticConfig(listener) {
 	return () => {
 		semanticConfigListeners.delete(listener);
 	};
+}
+
+export function clearSemanticConfigListeners() {
+	semanticConfigListeners.clear();
 }
 
 export function loadSemanticConfig(ctx) {

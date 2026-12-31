@@ -85,7 +85,7 @@ export function AppleDocsSemanticPage({ ctx, inSettings = false }) {
 												}),
 												jsx(Badge, {
 													variant: 'outline',
-													children: '95.9k Symbols',
+													children: '118.3k Symbols',
 												}),
 											],
 										}),

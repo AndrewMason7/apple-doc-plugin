@@ -21,17 +21,17 @@ test('desktop constants export valid identifiers and routes', () => {
 });
 
 test('desktop fallback datasets adhere to Hermes catalog and database count invariants', () => {
-	assert.equal(FALLBACK_STATS.symbolCount, 95899);
-	assert.equal(FALLBACK_STATS.frameworkCount, 30);
-	assert.equal(FALLBACK_STATS.frameworks.length, 30);
+	assert.equal(FALLBACK_STATS.symbolCount, 118255);
+	assert.equal(FALLBACK_STATS.frameworkCount, 49);
+	assert.equal(FALLBACK_STATS.frameworks.length, 49);
 	const frameworkSum = FALLBACK_STATS.frameworks.reduce(
 		(sum, f) => sum + f.symbolCount,
 		0,
 	);
 	assert.equal(
 		frameworkSum,
-		95899,
-		'Sum of framework symbol counts must match exactly 95,899',
+		118255,
+		'Sum of framework symbol counts must match exactly 118,255',
 	);
 
 	assert.ok(Array.isArray(FALLBACK_SYMBOLS));

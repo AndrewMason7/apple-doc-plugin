@@ -41,7 +41,7 @@ export function AppleDocsSidePane({ ctx }) {
 	const [searchMode, setSearchMode] = useState('semantic');
 	const [selectedSymbol, setSelectedSymbol] = useState(null);
 
-	const debouncedQ = useDebouncedValue(q, 180);
+	const debouncedQ = useDebouncedValue(q, 180, ctx);
 	const targetQ = debouncedQ.trim();
 	const hasQuery = Boolean(targetQ || framework);
 

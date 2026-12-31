@@ -3,10 +3,10 @@
  *
  * Surfaces contributed strictly via `@hermes/plugin-sdk`:
  *  1. Workspace Page (`ROUTES_AREA`: `/apple-docs`) + Sidebar Nav (`SIDEBAR_NAV_AREA`)
- *     - 95.9k Symbol & DocC Explorer
+ *     - 118.3k Symbol & DocC Explorer
  *     - Cross-Framework Idiom Rosetta Stone (React / Web CSS / Android Kotlin -> SwiftUI & Swift 6)
  *     - Swift / Xcode Compiler Diagnostic Grounding Lab (live simulator for `transform_terminal_output`)
- *     - 30-Framework Index Coverage & 1-Click Judge Showcase
+ *     - 49-Framework Index Coverage & 1-Click Judge Showcase
  *  2. Semantic Search & Embeddings Configuration Page (`ROUTES_AREA`: `/apple-docs/semantic` & `SETTINGS_PLUGINS_AREA`)
  *     - In-process local GGUF / Apple Silicon Metal GPU acceleration
  *     - Hermes profile secret guidance (Catalog Rule 11 compliant)
@@ -148,49 +148,69 @@ const FALLBACK_STATS = {
 	ok: true,
 	version: '1.1.0',
 	engine: 'hermes-native-sqlite-fts5',
-	symbolCount: 95899,
-	// Rule 17 (Hermes Catalog) strips dense vectors from the shipped binary; the
-	// bundled `data/apple-docs.db` reports `semantic_item_count = 0`, so this
-	// offline preview must not advertise hydrated embeddings it does not have.
+	symbolCount: 118255,
+	// Rule 17 (Hermes Catalog) ships plain-text gzipped JSONL shards with zero
+	// binary SQLite files or dense vectors; the materialized local FTS5 cache
+	// reports `semantic_item_count = 0`, so this offline preview must not
+	// advertise hydrated embeddings it does not have.
 	semanticItemCount: 0,
-	frameworkCount: 30,
+	frameworkCount: 49,
 	mode: 'hybrid-idiom-fts5',
 	idiomCount: 16,
 	compilerRuleCount: 11,
 	latencyMs: 2.8,
 	// Mirrors `SELECT framework, COUNT(*) FROM symbols GROUP BY framework` on the
-	// shipped `data/apple-docs.db` (sums to exactly 95,899 / 30 frameworks).
+	// shipped `hermes/data/symbols-*.jsonl.gz` corpus (sums to exactly 118,255 / 49 frameworks).
 	frameworks: [
-		{ name: 'Swift', symbolCount: 18442 },
-		{ name: 'Foundation', symbolCount: 13013 },
-		{ name: 'AppKit', symbolCount: 12654 },
-		{ name: 'UIKit', symbolCount: 11449 },
-		{ name: 'Security', symbolCount: 7331 },
-		{ name: 'SwiftUI', symbolCount: 7202 },
-		{ name: 'RealityKit', symbolCount: 6235 },
-		{ name: 'AVFoundation', symbolCount: 5614 },
+		{ name: 'Swift', symbolCount: 18462 },
+		{ name: 'Foundation', symbolCount: 14262 },
+		{ name: 'AppKit', symbolCount: 13959 },
+		{ name: 'UIKit', symbolCount: 12832 },
+		{ name: 'Security', symbolCount: 7329 },
+		{ name: 'SwiftUI', symbolCount: 7254 },
+		{ name: 'RealityKit', symbolCount: 6275 },
+		{ name: 'AVFoundation', symbolCount: 5613 },
+		{ name: 'AppIntents', symbolCount: 4561 },
+		{ name: 'Metal', symbolCount: 4153 },
 		{ name: 'WebKit', symbolCount: 3193 },
-		{ name: 'Vision', symbolCount: 1915 },
-		{ name: 'StoreKit', symbolCount: 1531 },
+		{ name: 'Network', symbolCount: 1978 },
+		{ name: 'Vision', symbolCount: 1913 },
+		{ name: 'StoreKit', symbolCount: 1544 },
 		{ name: 'AuthenticationServices', symbolCount: 1473 },
+		{ name: 'CloudKit', symbolCount: 1300 },
 		{ name: 'MapKit', symbolCount: 1299 },
-		{ name: 'CoreData', symbolCount: 1170 },
-		{ name: 'Combine', symbolCount: 1062 },
+		{ name: 'CoreData', symbolCount: 1175 },
+		{ name: 'PhotosUI', symbolCount: 1122 },
+		{ name: 'Combine', symbolCount: 1063 },
+		{ name: 'CoreML', symbolCount: 802 },
+		{ name: 'FoundationModels', symbolCount: 795 },
+		{ name: 'AVKit', symbolCount: 707 },
+		{ name: 'CryptoKit', symbolCount: 706 },
+		{ name: 'Charts', symbolCount: 596 },
+		{ name: 'CoreLocation', symbolCount: 569 },
 		{ name: 'SwiftData', symbolCount: 552 },
-		{ name: 'CoreLocation', symbolCount: 474 },
 		{ name: 'RegexBuilder', symbolCount: 462 },
+		{ name: 'WidgetKit', symbolCount: 330 },
+		{ name: 'UserNotifications', symbolCount: 289 },
 		{ name: 'LocalAuthentication', symbolCount: 246 },
+		{ name: 'Testing', symbolCount: 215 },
 		{ name: 'Synchronization', symbolCount: 196 },
-		{ name: 'Distributed', symbolCount: 93 },
-		{ name: 'BundleResources', symbolCount: 88 },
-		{ name: 'ObjectiveC', symbolCount: 77 },
-		{ name: 'AVFAudio', symbolCount: 45 },
-		{ name: 'Observation', symbolCount: 37 },
-		{ name: 'visionOS', symbolCount: 22 },
-		{ name: 'Xcode', symbolCount: 11 },
+		{ name: 'TipKit', symbolCount: 191 },
+		{ name: 'Cxx', symbolCount: 137 },
+		{ name: 'ActivityKit', symbolCount: 122 },
+		{ name: 'BundleResources', symbolCount: 98 },
+		{ name: 'Distributed', symbolCount: 95 },
+		{ name: 'ObjectiveC', symbolCount: 95 },
+		{ name: 'ImagePlayground', symbolCount: 79 },
+		{ name: 'Translation', symbolCount: 71 },
+		{ name: 'AVFAudio', symbolCount: 47 },
+		{ name: 'Observation', symbolCount: 38 },
+		{ name: 'visionOS', symbolCount: 23 },
+		{ name: 'Updates', symbolCount: 13 },
+		{ name: 'Xcode', symbolCount: 13 },
 		{ name: 'PassKit', symbolCount: 6 },
-		{ name: 'WidgetKit', symbolCount: 4 },
-		{ name: 'AVKit', symbolCount: 3 },
+		{ name: 'CoreGraphics', symbolCount: 1 },
+		{ name: 'CoreImage', symbolCount: 1 },
 	],
 };
 
@@ -643,17 +663,22 @@ const ALLOWED_EXTERNAL_HOSTS = new Set([
 	'aistudio.google.com',
 ]);
 
+const SAFE_APPLE_DOC_PATH_RE =
+	/^\/(?:documentation|tutorials)\/[a-zA-Z0-9/_().:-]+$/;
+
+const CONTROL_OR_FORMAT_CHAR_RE = /[\p{Cc}\p{Cf}]/u;
+
 function isSafeAppleDocPath(rawPath) {
 	if (typeof rawPath !== 'string') return false;
+	if (CONTROL_OR_FORMAT_CHAR_RE.test(rawPath)) return false;
 	const trimmed = rawPath.trim();
-	if (
-		!trimmed.startsWith('/documentation/') &&
-		!trimmed.startsWith('/tutorials/')
-	) {
+	if (trimmed.length > 512) return false;
+	if (!SAFE_APPLE_DOC_PATH_RE.test(trimmed)) {
 		return false;
 	}
 	if (
 		trimmed.includes('..') ||
+		trimmed.includes('%') ||
 		trimmed.includes('?') ||
 		trimmed.includes('#') ||
 		trimmed.includes('\\') ||
@@ -687,17 +712,16 @@ function safeOpenExternal(ctx, url) {
 		if (parsed.protocol !== 'https:') {
 			return false;
 		}
+		if (parsed.username || parsed.password || parsed.port) {
+			return false;
+		}
 		const hostName = parsed.hostname.toLowerCase();
 		if (!ALLOWED_EXTERNAL_HOSTS.has(hostName)) {
 			return false;
 		}
 		if (hostName === 'developer.apple.com') {
 			const pathname = parsed.pathname || '/';
-			const allowedPath =
-				pathname === '/' ||
-				pathname.startsWith('/documentation/') ||
-				pathname.startsWith('/tutorials/');
-			if (!allowedPath) {
+			if (pathname !== '/' && !isSafeAppleDocPath(pathname)) {
 				return false;
 			}
 		}
@@ -963,8 +987,10 @@ async function runPluginDiagnose(ctx, textToAnalyze, { signal } = {}) {
 const STORAGE_KEY = 'semanticConfig';
 const semanticConfigListeners = new Set();
 
+const CONTROL_OR_FORMAT_RE = /[\p{Cc}\p{Cf}]/gu;
+
 function stripControlChars(value) {
-	return String(value ?? '').replace(/[\r\n\x00-\x1f\x7f]/g, '');
+	return String(value ?? '').replace(CONTROL_OR_FORMAT_RE, '');
 }
 
 function posixSingleQuote(value) {
@@ -1006,6 +1032,10 @@ function subscribeSemanticConfig(listener) {
 	return () => {
 		semanticConfigListeners.delete(listener);
 	};
+}
+
+function clearSemanticConfigListeners() {
+	semanticConfigListeners.clear();
 }
 
 function loadSemanticConfig(ctx) {
@@ -1138,12 +1168,18 @@ function generateDoccIndexCommand(options = {}) {
 }
 
 // --- Module: desktop/src/hooks/useDebouncedValue.js ---
-function useDebouncedValue(value, delayMs = 160) {
+function useDebouncedValue(value, delayMs = 160, ctx = null) {
 	const [debounced, setDebounced] = useState(value);
 	useEffect(() => {
+		if (typeof ctx?.setTimeout === 'function') {
+			const cancel = ctx.setTimeout(() => setDebounced(value), delayMs);
+			return () => {
+				if (typeof cancel === 'function') cancel();
+			};
+		}
 		const timer = setTimeout(() => setDebounced(value), delayMs);
 		return () => clearTimeout(timer);
-	}, [value, delayMs]);
+	}, [value, delayMs, ctx]);
 	return debounced;
 }
 
@@ -1175,12 +1211,10 @@ function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
 	const platforms = doc.platforms || item.platforms || [];
 	const declaration = doc.declaration || item.declaration || '';
 	const atToken = formatAppleRef(doc.framework, doc.title || item.title);
-	const docCall = `get_documentation({ "path": "${doc.path}", "framework": "${doc.framework}" })`;
-	const safeDocUrl =
-		doc.webUrl ||
-		(isSafeAppleDocPath(doc.path)
-			? `https://developer.apple.com${doc.path}`
-			: 'https://developer.apple.com/documentation/');
+	const docCall = `get_documentation({ "path": ${JSON.stringify(String(doc.path ?? ''))}, "framework": ${JSON.stringify(String(doc.framework ?? ''))} })`;
+	const safeDocUrl = isSafeAppleDocPath(doc.path)
+		? `https://developer.apple.com${doc.path}`
+		: 'https://developer.apple.com/documentation/';
 
 	return jsx(ScrollArea, {
 		className: 'h-full',
@@ -3790,7 +3824,7 @@ function AppleDocsSidePane({ ctx }) {
 	const [searchMode, setSearchMode] = useState('semantic');
 	const [selectedSymbol, setSelectedSymbol] = useState(null);
 
-	const debouncedQ = useDebouncedValue(q, 180);
+	const debouncedQ = useDebouncedValue(q, 180, ctx);
 	const targetQ = debouncedQ.trim();
 	const hasQuery = Boolean(targetQ || framework);
 
@@ -4154,7 +4188,7 @@ function AppleDocsSemanticPage({ ctx, inSettings = false }) {
 												}),
 												jsx(Badge, {
 													variant: 'outline',
-													children: '95.9k Symbols',
+													children: '118.3k Symbols',
 												}),
 											],
 										}),
@@ -4195,7 +4229,7 @@ function AppleDocsStudioPage({ ctx }) {
 
 	const [ecoFilter, setEcoFilter] = useState('all');
 
-	const debouncedQuery = useDebouncedValue(query, 160);
+	const debouncedQuery = useDebouncedValue(query, 160, ctx);
 	const hasQuery = Boolean(debouncedQuery.trim() || frameworkFilter);
 
 	const statusQuery = useQuery({
@@ -4322,7 +4356,7 @@ function AppleDocsStudioPage({ ctx }) {
 														tone: apiLive ? 'good' : 'muted',
 													}),
 													apiLive
-														? `${(stats.symbolCount || 95899).toLocaleString()} live`
+														? `${(stats.symbolCount || 118255).toLocaleString()} live`
 														: 'Offline index',
 												],
 											}),
@@ -4603,7 +4637,7 @@ function AppleDocsStudioPage({ ctx }) {
 												jsx('p', {
 													className: 'text-xs text-(--ui-text-tertiary)',
 													children:
-														'Click any React, Web CSS, or Android/Kotlin concept to inspect its verified Swift 6 / SwiftUI equivalent in the 95.9k symbol index.',
+														'Click any React, Web CSS, or Android/Kotlin concept to inspect its verified Swift 6 / SwiftUI equivalent in the 118.3k symbol index.',
 												}),
 											],
 										}),
@@ -4733,11 +4767,11 @@ function AppleDocsStudioPage({ ctx }) {
 									children: [
 										{
 											label: 'Offline Symbols',
-											val: (stats.symbolCount || 95899).toLocaleString(),
+											val: (stats.symbolCount || 118255).toLocaleString(),
 										},
 										{
 											label: 'Apple Frameworks',
-											val: String(stats.frameworkCount || 30),
+											val: String(stats.frameworkCount || 49),
 										},
 										{
 											label: 'Cross-Framework Idioms',
@@ -4852,6 +4886,7 @@ function AppleDocsStudioPage({ ctx }) {
  */
 
 function runDisposers(disposers) {
+	clearSemanticConfigListeners();
 	for (const dispose of disposers) {
 		try {
 			if (typeof dispose === 'function') dispose();
@@ -5101,10 +5136,10 @@ function buildContributions(ctx) {
  *
  * Surfaces contributed strictly via `@hermes/plugin-sdk`:
  *  1. Workspace Page (`ROUTES_AREA`: `/apple-docs`) + Sidebar Nav (`SIDEBAR_NAV_AREA`)
- *     - 95.9k Symbol & DocC Explorer
+ *     - 118.3k Symbol & DocC Explorer
  *     - Cross-Framework Idiom Rosetta Stone (React / Web CSS / Android Kotlin -> SwiftUI & Swift 6)
  *     - Swift / Xcode Compiler Diagnostic Grounding Lab (live simulator for `transform_terminal_output`)
- *     - 30-Framework Index Coverage & 1-Click Judge Showcase
+ *     - 49-Framework Index Coverage & 1-Click Judge Showcase
  *  2. Dockable Right Inspector Pane (`PANES_AREA`: quick Apple API lookup beside chat)
  *  3. Inline Transcript Directive (`TRANSCRIPT_DIRECTIVE_AREA`: `::apple-doc{...}` rich API cards in chat)
  *  4. Statusbar Readiness Chip (`STATUSBAR_AREAS.right`) + Command Palette (`PALETTE_AREA`)

@@ -23,12 +23,10 @@ export function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
 	const platforms = doc.platforms || item.platforms || [];
 	const declaration = doc.declaration || item.declaration || '';
 	const atToken = formatAppleRef(doc.framework, doc.title || item.title);
-	const docCall = `get_documentation({ "path": "${doc.path}", "framework": "${doc.framework}" })`;
-	const safeDocUrl =
-		doc.webUrl ||
-		(isSafeAppleDocPath(doc.path)
-			? `https://developer.apple.com${doc.path}`
-			: 'https://developer.apple.com/documentation/');
+	const docCall = `get_documentation({ "path": ${JSON.stringify(String(doc.path ?? ''))}, "framework": ${JSON.stringify(String(doc.framework ?? ''))} })`;
+	const safeDocUrl = isSafeAppleDocPath(doc.path)
+		? `https://developer.apple.com${doc.path}`
+		: 'https://developer.apple.com/documentation/';
 
 	return jsx(ScrollArea, {
 		className: 'h-full',

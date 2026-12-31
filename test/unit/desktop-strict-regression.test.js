@@ -15,10 +15,13 @@ const SRC_DIR = path.resolve(REPO_ROOT, 'desktop/src');
 // Suite 1: Baseline Data & Logic Equivalence against origin/main
 // ----------------------------------------------------------------------------
 test('Strict Regression: baseline data sets match origin/main verbatim', async () => {
-	const originSource = execSync('git show origin/main:desktop/plugin.js', {
-		cwd: REPO_ROOT,
-		encoding: 'utf8',
-	});
+	const originSource = execSync(
+		'git show origin/main:hermes/desktop/plugin.js',
+		{
+			cwd: REPO_ROOT,
+			encoding: 'utf8',
+		},
+	);
 
 	// Extract original FALLBACK_STATS
 	const origStatsMatch = originSource.match(
@@ -97,10 +100,29 @@ test('Strict Regression: baseline data sets match origin/main verbatim', async (
 		'Vision',
 	]);
 
-	assert.deepEqual(
-		FALLBACK_STATS,
-		origStats,
-		'FALLBACK_STATS must match origin/main verbatim',
+	// FALLBACK_STATS tracks the live shipped plain-text corpus manifest (which evolves
+	// as new iOS SDKs and frameworks are crawled), whereas curated fallback lists must
+	// stay strictly in parity with origin/main.
+	const corpusManifest = JSON.parse(
+		fs.readFileSync(
+			path.join(REPO_ROOT, 'hermes/data/corpus.manifest.json'),
+			'utf8',
+		),
+	);
+	assert.equal(
+		FALLBACK_STATS.symbolCount,
+		corpusManifest.symbolCount,
+		'FALLBACK_STATS.symbolCount must match corpus.manifest.json',
+	);
+	assert.equal(
+		FALLBACK_STATS.semanticItemCount,
+		0,
+		'FALLBACK_STATS must advertise 0 dense vectors (Rule 17)',
+	);
+	assert.equal(
+		FALLBACK_STATS.frameworks.reduce((s, f) => s + f.symbolCount, 0),
+		corpusManifest.symbolCount,
+		'FALLBACK_STATS framework counts must sum to corpus.manifest.json symbolCount',
 	);
 	assert.deepEqual(
 		FALLBACK_SYMBOLS,
@@ -427,10 +449,13 @@ test('Strict Regression: full component render trees mount recursively without r
 // Suite 5: Source Tree AST and Invariant Audit across All Modular Source Files
 // ----------------------------------------------------------------------------
 test('Strict Regression: runtime register(ctx) produces identical contribution descriptors as origin/main', async () => {
-	const originSource = execSync('git show origin/main:desktop/plugin.js', {
-		cwd: REPO_ROOT,
-		encoding: 'utf8',
-	});
+	const originSource = execSync(
+		'git show origin/main:hermes/desktop/plugin.js',
+		{
+			cwd: REPO_ROOT,
+			encoding: 'utf8',
+		},
+	);
 
 	const tmpOrigPath = path.resolve(REPO_ROOT, 'test/unit/.tmp-orig-plugin.js');
 	fs.writeFileSync(tmpOrigPath, originSource);
@@ -594,4 +619,79 @@ test('Strict Regression: all modular source files in desktop/src/ adhere to Herm
 			);
 		}
 	}
+});
+
+test('Strict Regression: Hermes Desktop security guards block traversal, userinfo/port URLs, and reset module state on dispose', async () => {
+	const { isSafeAppleDocPath, safeOpenExternal } =
+		await import('../../desktop/src/services/host-bridge.js');
+	const { subscribeSemanticConfig, saveSemanticConfig } =
+		await import('../../desktop/src/services/semantic-config-service.js');
+	const { registerContributions } =
+		await import('../../desktop/src/contributions/register.js');
+
+	// Strict DocC path allowlist rejects encoded traversal, query/fragment, and control chars
+	assert.equal(isSafeAppleDocPath('/documentation/swiftui/view'), true);
+	assert.equal(isSafeAppleDocPath('/documentation/%2e%2e/account'), false);
+	assert.equal(
+		isSafeAppleDocPath('/documentation/swiftui/view?foo=bar'),
+		false,
+	);
+	assert.equal(isSafeAppleDocPath('/documentation/swiftui/view\n'), false);
+	assert.equal(isSafeAppleDocPath('/account/settings'), false);
+
+	const opened = [];
+	const mockCtx = {
+		os: {
+			openExternal: (url) => {
+				opened.push(url);
+				return true;
+			},
+		},
+	};
+	assert.equal(
+		safeOpenExternal(
+			mockCtx,
+			'https://evil@developer.apple.com/documentation/swiftui/view',
+		),
+		false,
+	);
+	assert.equal(
+		safeOpenExternal(
+			mockCtx,
+			'https://developer.apple.com:8443/documentation/swiftui/view',
+		),
+		false,
+	);
+	assert.equal(
+		safeOpenExternal(
+			mockCtx,
+			'https://developer.apple.com/documentation/%2e%2e/account',
+		),
+		false,
+	);
+	assert.equal(
+		safeOpenExternal(mockCtx, 'https://developer.apple.com/account/'),
+		false,
+	);
+	assert.equal(opened.length, 0);
+
+	// Disposing plugin contributions resets module-scope semanticConfigListeners
+	let calls = 0;
+	subscribeSemanticConfig(() => {
+		calls += 1;
+	});
+	const dispose = registerContributions(
+		{
+			registerMany: () => () => {},
+		},
+		[],
+	);
+	dispose();
+	saveSemanticConfig(
+		{
+			storage: { set: () => {} },
+		},
+		{ provider: 'gemini' },
+	);
+	assert.equal(calls, 0);
 });
