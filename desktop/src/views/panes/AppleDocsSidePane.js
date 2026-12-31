@@ -18,7 +18,6 @@ import { jsx, jsxs } from 'react/jsx-runtime';
 import {
 	PLUGIN_ID,
 	SEMANTIC_ROUTE,
-	STUDIO_ROUTE,
 	TOP_FRAMEWORK_PILLS,
 } from '../../data/constants.js';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue.js';
@@ -131,16 +130,9 @@ export function AppleDocsSidePane({ ctx }) {
 									},
 									children: [
 										jsx(Codicon, { name: 'gear', style: { fontSize: '11px' } }),
-										'Config',
+										'Settings',
 									],
 								}),
-							}),
-							jsx(Button, {
-								size: 'xs',
-								variant: 'ghost',
-								title: 'Open in Full Studio Page',
-								onClick: () => safeNavigate(STUDIO_ROUTE),
-								children: 'Studio ↗',
 							}),
 						],
 					}),

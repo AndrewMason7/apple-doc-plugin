@@ -4,15 +4,14 @@
 
 import { jsx, jsxs } from 'react/jsx-runtime';
 import { Badge, Button, Codicon, ScrollArea } from '@hermes/plugin-sdk';
-import { STUDIO_ROUTE } from '../../data/constants.js';
-import { safeHaptic, safeNavigate } from '../../services/host-bridge.js';
+import { safeHaptic, safeOpenPane } from '../../services/host-bridge.js';
 import { AppleDocsBrandMark } from '../../components/AppleDocsBrandMark.js';
 import { SemanticConfigView } from '../../components/SemanticConfigView.js';
 
 export function AppleDocsSemanticPage({ ctx, inSettings = false }) {
 	const handleBack = () => {
 		safeHaptic('tap');
-		safeNavigate(STUDIO_ROUTE);
+		safeOpenPane('inspector-pane');
 	};
 
 	return jsxs('div', {
@@ -54,7 +53,7 @@ export function AppleDocsSemanticPage({ ctx, inSettings = false }) {
 										},
 										children: [
 											jsx(Codicon, { name: 'arrow-left' }),
-											'Back to Studio',
+											'Back to Docs',
 										],
 									}),
 								}),

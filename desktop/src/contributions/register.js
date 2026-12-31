@@ -7,13 +7,11 @@ import {
 	PANES_AREA,
 	ROUTES_AREA,
 	SETTINGS_PLUGINS_AREA,
-	SIDEBAR_NAV_AREA,
 	STATUSBAR_AREAS,
 	TRANSCRIPT_DIRECTIVE_AREA,
 } from '@hermes/plugin-sdk';
 import { jsx } from 'react/jsx-runtime';
-import { SEMANTIC_ROUTE, STUDIO_ROUTE } from '../data/constants.js';
-import { AppleDocsStudioPage } from '../views/studio/AppleDocsStudioPage.js';
+import { SEMANTIC_ROUTE } from '../data/constants.js';
 import { AppleDocsSemanticPage } from '../views/settings/AppleDocsSemanticPage.js';
 import { AppleDocsSidePane } from '../views/panes/AppleDocsSidePane.js';
 import { AppleDocsCompilerPane } from '../views/panes/AppleDocsCompilerPane.js';
@@ -106,12 +104,6 @@ export function buildContributions(ctx) {
 
 	const entries = [
 		{
-			id: 'studio-route',
-			area: ROUTES_AREA,
-			data: { path: STUDIO_ROUTE },
-			render: () => jsx(AppleDocsStudioPage, { ctx }),
-		},
-		{
 			id: 'semantic-route',
 			area: ROUTES_AREA,
 			data: { path: SEMANTIC_ROUTE },
@@ -128,18 +120,6 @@ export function buildContributions(ctx) {
 						render: () => jsx(AppleDocsSemanticPage, { ctx, inSettings: true }),
 					},
 				]),
-		{
-			// Route-agnostic sidebar entry: `data.path` navigates to /apple-docs
-			// when clicked, without gating visibility to a single route.
-			id: 'sidebar-nav',
-			area: SIDEBAR_NAV_AREA,
-			order: 62,
-			data: {
-				path: STUDIO_ROUTE,
-				label: 'Apple Docs',
-				codicon: 'book',
-			},
-		},
 		{
 			id: 'inspector-pane',
 			area: PANES_AREA,
@@ -209,9 +189,7 @@ export function buildContributions(ctx) {
 					'pane',
 				],
 				run: () => {
-					if (!safeOpenPane('inspector-pane')) {
-						safeNavigate(STUDIO_ROUTE);
-					}
+					safeOpenPane('inspector-pane');
 				},
 			},
 		},
@@ -251,9 +229,7 @@ export function buildContributions(ctx) {
 					'compiler',
 				],
 				run: () => {
-					if (!safeOpenPane('compiler-pane')) {
-						safeNavigate(STUDIO_ROUTE);
-					}
+					safeOpenPane('compiler-pane');
 				},
 			},
 		},

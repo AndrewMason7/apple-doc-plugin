@@ -1,13 +1,12 @@
 import { Badge, Button, Codicon } from '@hermes/plugin-sdk';
 import { jsx, jsxs } from 'react/jsx-runtime';
-import { STUDIO_ROUTE } from '../data/constants.js';
 import {
 	formatAppleRef,
 	insertIntoChatComposer,
 	isSafeAppleDocPath,
 	safeHaptic,
-	safeNavigate,
 	safeOpenExternal,
+	safeOpenPane,
 } from '../services/host-bridge.js';
 
 export function InlineAppleDocCard({
@@ -100,9 +99,9 @@ export function InlineAppleDocCard({
 								variant: 'ghost',
 								onClick: () => {
 									safeHaptic('tap');
-									safeNavigate(STUDIO_ROUTE);
+									safeOpenPane('inspector-pane');
 								},
-								children: 'Open Studio',
+								children: 'Inspect',
 							}),
 							jsx(Button, {
 								size: 'sm',

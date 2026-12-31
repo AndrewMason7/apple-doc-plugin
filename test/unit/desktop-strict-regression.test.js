@@ -294,8 +294,8 @@ test('Strict Regression: host bridge functions handle null/hostile environments 
 // Suite 4: Deep Recursive UI Component Render Traversal
 // ----------------------------------------------------------------------------
 test('Strict Regression: full component render trees mount recursively without runtime errors', async () => {
-	const { AppleDocsStudioPage } =
-		await import('../../desktop/src/views/studio/AppleDocsStudioPage.js');
+	const { AppleDocsSemanticPage } =
+		await import('../../desktop/src/views/settings/AppleDocsSemanticPage.js');
 	const { AppleDocsSidePane } =
 		await import('../../desktop/src/views/panes/AppleDocsSidePane.js');
 	const { AppleDocsCompilerPane } =
@@ -332,10 +332,13 @@ test('Strict Regression: full component render trees mount recursively without r
 		os: { writeClipboard: async () => true, openExternal: () => true },
 	};
 
-	// 1. Studio Page
-	const studio = AppleDocsStudioPage({ ctx: dummyCtx });
-	assert.ok(studio);
-	assert.doesNotThrow(() => evaluateTree(studio));
+	// 1. Settings Page
+	const settingsPage = AppleDocsSemanticPage({
+		ctx: dummyCtx,
+		inSettings: true,
+	});
+	assert.ok(settingsPage);
+	assert.doesNotThrow(() => evaluateTree(settingsPage));
 
 	// 2. Side Pane (Quick Lookup)
 	const sidePane = AppleDocsSidePane({ ctx: dummyCtx });
@@ -486,12 +489,17 @@ test('Strict Regression: runtime register(ctx) produces identical contribution d
 		origMod.default.register(createCtx(origRegistered));
 		newMod.default.register(createCtx(newRegistered));
 
-		assert.ok(
-			newRegistered.length >= origRegistered.length,
-			'Must preserve all original contributions plus new feature additions',
-		);
+		const RETIRED_CONTRIBUTION_IDS = new Set(['studio-route', 'sidebar-nav']);
+		for (const retiredId of RETIRED_CONTRIBUTION_IDS) {
+			assert.equal(
+				newRegistered.find((c) => c.id === retiredId),
+				undefined,
+				`Retired old Studio contribution ${retiredId} must not be registered`,
+			);
+		}
 
 		for (const orig of origRegistered) {
+			if (RETIRED_CONTRIBUTION_IDS.has(orig.id)) continue;
 			const curr = newRegistered.find((c) => c.id === orig.id);
 			assert.ok(curr, `Original contribution ${orig.id} must be preserved`);
 			assert.equal(

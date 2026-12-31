@@ -269,7 +269,7 @@ test('desktop/plugin.js registers valid HermesPlugin contributions and scoped pa
 
 	const dispose = plugin.register(mockCtx);
 	assert.equal(typeof dispose, 'function');
-	assert.equal(registered.length, 12);
+	assert.equal(registered.length, 10);
 	assert.ok(
 		i18nBundles && i18nBundles.en && i18nBundles.ar,
 		'Plugin must register en and ar i18n bundles',
@@ -282,22 +282,23 @@ test('desktop/plugin.js registers valid HermesPlugin contributions and scoped pa
 		'Plugin must register 2 panes so closing one does not disable the plugin',
 	);
 
-	const sidebar = registered.find((c) => c.area === 'sidebar.nav');
-	assert.equal(sidebar.data.path, '/apple-docs');
-	assert.equal('action' in sidebar, false);
-	assert.equal('onClick' in sidebar, false);
+	assert.equal(
+		registered.find((c) => c.area === 'sidebar.nav'),
+		undefined,
+		'Old sidebar-nav Studio rail entry must be removed',
+	);
+	assert.equal(
+		registered.find((c) => c.id === 'studio-route'),
+		undefined,
+		'Old full-page studio-route must be removed',
+	);
 
 	const openStudioPalette = registered.find((c) => c.id === 'palette-open');
 	openStudioPalette.data.run();
 	assert.deepEqual(undismissedPanes, ['apple-doc-plugin:inspector-pane']);
 	assert.deepEqual(revealedPanes, ['apple-doc-plugin:inspector-pane']);
 
-	// Render the Studio route and Side Pane components directly to verify no runtime throws
-	const studioRoute = registered.find((c) => c.id === 'studio-route');
-	const studioEl = studioRoute.render();
-	assert.ok(studioEl && typeof studioEl.type === 'function');
-	const studioTree = studioEl.type(studioEl.props);
-	assert.ok(studioTree);
+	// Render the Side Pane component directly to verify no runtime throws
 
 	const inspectorPane = registered.find((c) => c.id === 'inspector-pane');
 	const inspectorEl = inspectorPane.render();

@@ -9,7 +9,7 @@ import {
 	usePluginI18n,
 } from '@hermes/plugin-sdk';
 import { jsx, jsxs } from 'react/jsx-runtime';
-import { PLUGIN_ID, STUDIO_ROUTE } from '../../data/constants.js';
+import { PLUGIN_ID } from '../../data/constants.js';
 import { COMPILER_PRESETS } from '../../data/fallbacks.js';
 import {
 	localDiagnoseFallback,
@@ -19,7 +19,8 @@ import {
 	extractBareSymbolName,
 	formatAppleRef,
 	insertIntoChatComposer,
-	safeNavigate,
+	safeHaptic,
+	safeOpenPane,
 } from '../../services/host-bridge.js';
 
 export function CompactCompilerLab({
@@ -384,8 +385,11 @@ export function AppleDocsCompilerPane({ ctx }) {
 					jsx(Button, {
 						size: 'xs',
 						variant: 'ghost',
-						onClick: () => safeNavigate(STUDIO_ROUTE),
-						children: 'Studio ↗',
+						onClick: () => {
+							safeHaptic('tap');
+							safeOpenPane('inspector-pane');
+						},
+						children: 'Docs',
 					}),
 				],
 			}),
