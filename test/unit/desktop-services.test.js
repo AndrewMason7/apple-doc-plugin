@@ -49,3 +49,19 @@ test('services layer handles search, fallbacks, and host bridge', async () => {
 	assert.equal(await safeWriteClipboard(null, 'hello'), false);
 	assert.equal(safeOpenExternal(null, 'https://developer.apple.com'), false);
 });
+
+test('isOverlayHashRoute detects Settings and overlay routes and leaves chat routes untouched', async () => {
+	const { isOverlayHashRoute } =
+		await import('../../desktop/src/services/host-bridge.js');
+
+	assert.equal(typeof isOverlayHashRoute, 'function');
+	assert.equal(
+		isOverlayHashRoute('#/settings?tab=plugins&plugin=apple-doc-plugin'),
+		true,
+	);
+	assert.equal(isOverlayHashRoute('#/command-center?section=system'), true);
+	assert.equal(isOverlayHashRoute('#/profiles'), true);
+	assert.equal(isOverlayHashRoute('#/'), false);
+	assert.equal(isOverlayHashRoute('#/chat/session-123'), false);
+	assert.equal(isOverlayHashRoute(''), false);
+});

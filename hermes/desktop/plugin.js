@@ -626,14 +626,58 @@ function safeNavigate(path) {
 	} catch {}
 }
 
-function safeOpenPane(paneId = 'inspector-pane') {
+const OVERLAY_ROUTE_PREFIXES = [
+	'/settings',
+	'/command-center',
+	'/agents',
+	'/starmap',
+	'/cron',
+	'/profiles',
+	'/webhooks',
+];
+
+function isOverlayHashRoute(rawHash) {
+	if (typeof rawHash !== 'string' || !rawHash.trim()) return false;
+	const stripped = rawHash.trim().replace(/^#/, '');
+	const pathname = stripped.split('?')[0].split('#')[0];
+	return OVERLAY_ROUTE_PREFIXES.some(
+		(prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+	);
+}
+
+function safeOpenPane(paneId = 'inspector-pane', options = {}) {
 	try {
 		const scopedId = paneId.includes(':') ? paneId : `${PLUGIN_ID}:${paneId}`;
+		const currentHash =
+			typeof window !== 'undefined' && window?.location?.hash
+				? window.location.hash
+				: '';
+		const shouldLeaveOverlay =
+			Boolean(options?.leaveOverlay) || isOverlayHashRoute(currentHash);
+
+		if (shouldLeaveOverlay && typeof host?.navigate === 'function') {
+			host.navigate('/');
+		}
+
+		const reveal = () => {
+			try {
+				if (typeof host?.undismissPane === 'function') {
+					host.undismissPane(scopedId);
+				}
+				if (typeof host?.revealPane === 'function') {
+					host.revealPane(scopedId);
+				}
+			} catch {}
+		};
+
 		if (typeof host?.undismissPane === 'function') {
 			host.undismissPane(scopedId);
 		}
 		if (typeof host?.revealPane === 'function') {
 			host.revealPane(scopedId);
+			if (shouldLeaveOverlay && typeof Promise === 'function') {
+				Promise.resolve().then(reveal);
+			}
 			return true;
 		}
 	} catch {}
@@ -2174,7 +2218,7 @@ function AppleDocsSettingsView({ ctx }) {
 	const handleJumpFramework = (fwName) => {
 		safeHaptic('tap');
 		requestDockFrameworkSearch(fwName, '');
-		safeOpenPane('inspector-pane');
+		safeOpenPane('inspector-pane', { leaveOverlay: true });
 	};
 
 	return jsxs('div', {
@@ -2229,7 +2273,7 @@ function AppleDocsSettingsView({ ctx }) {
 						variant: 'secondary',
 						onClick: () => {
 							safeHaptic('tap');
-							safeOpenPane('inspector-pane');
+							safeOpenPane('inspector-pane', { leaveOverlay: true });
 						},
 						children: 'Open Apple Docs Dock',
 					}),

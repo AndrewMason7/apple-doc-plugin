@@ -236,7 +236,7 @@ export function AppleDocsSettingsView({ ctx }) {
 	const handleJumpFramework = (fwName) => {
 		safeHaptic('tap');
 		requestDockFrameworkSearch(fwName, '');
-		safeOpenPane('inspector-pane');
+		safeOpenPane('inspector-pane', { leaveOverlay: true });
 	};
 
 	return jsxs('div', {
@@ -291,7 +291,7 @@ export function AppleDocsSettingsView({ ctx }) {
 						variant: 'secondary',
 						onClick: () => {
 							safeHaptic('tap');
-							safeOpenPane('inspector-pane');
+							safeOpenPane('inspector-pane', { leaveOverlay: true });
 						},
 						children: 'Open Apple Docs Dock',
 					}),
