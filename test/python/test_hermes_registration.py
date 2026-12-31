@@ -1,32 +1,19 @@
-import sys
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
 
-root_dir = str(Path(__file__).resolve().parent.parent.parent)
-bridge_dir = str(Path(__file__).resolve().parent.parent.parent / "bridges" / "hermes")
-if root_dir not in sys.path:
-    sys.path.insert(0, root_dir)
-if bridge_dir not in sys.path:
-    sys.path.insert(0, bridge_dir)
+from hermes_sdk import Plugin
+from hermes_sdk.providers import ContextReferenceProvider
+from hermes_sdk.testing import FakeServices, TestHost
 
-try:
-    import bridges.hermes as hermes_plugin
-except ImportError:
-    import __init__ as hermes_plugin
+from bridges.hermes import plugin
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+
 
 class TestHermesRegistration(unittest.TestCase):
-    def test_register_exposes_tools(self):
-        mock_ctx = MagicMock()
-        registered_tools = {}
-
-        def mock_register_tool(name, schema=None, handler=None, toolset=None):
-            registered_tools[name] = {"schema": schema, "handler": handler}
-
-        mock_ctx.register_tool.side_effect = mock_register_tool
-        mock_ctx.tool = None
-
-        hermes_plugin.register(mock_ctx)
+    def test_root_exports_hermes_sdk_plugin(self):
+        self.assertIsInstance(plugin, Plugin)
+        decls = plugin.declarations()
         expected_tools = {
             "search_symbols",
             "semantic_search",
@@ -35,52 +22,53 @@ class TestHermesRegistration(unittest.TestCase):
             "get_version",
             "index_info",
         }
-        self.assertTrue(expected_tools.issubset(registered_tools.keys()))
-        for tool_name in expected_tools:
-            self.assertIsNotNone(registered_tools[tool_name]["handler"])
+        self.assertEqual(set(decls["provides_tools"]), expected_tools)
+        self.assertEqual(decls["provides_hooks"], ["transform_terminal_output"])
 
-    def test_register_decorator_style(self):
-        mock_ctx = MagicMock()
-        decorated_tools = {}
+    def test_all_tools_preserve_apple_docs_toolset(self):
+        self.assertEqual(len(plugin.tools), 6)
+        for tool in plugin.tools:
+            self.assertEqual(tool.toolset, "apple_docs")
 
-        def mock_tool_decorator(name, description=None, parameters=None):
-            def decorator(fn):
-                decorated_tools[name] = {"description": description, "parameters": parameters, "fn": fn}
-                return fn
-            return decorator
+    def test_exposes_bundled_skill_prompt_section_commands_and_context_ref(self):
+        skill_exts = [ext for ext in plugin.extensions if type(ext).__name__ == "Skill"]
+        self.assertEqual(len(skill_exts), 1)
+        skill = skill_exts[0]
+        self.assertEqual(skill.name, "apple-docs")
+        self.assertEqual(str(skill.path), "skills/apple-docs/SKILL.md")
+        self.assertTrue((ROOT_DIR / skill.path).is_file())
+        self.assertGreater(len(skill.description), 10)
 
-        mock_ctx.tool = mock_tool_decorator
-        hermes_plugin.register(mock_ctx)
-        self.assertIn("search_symbols", decorated_tools)
-        self.assertIn("get_documentation", decorated_tools)
-        self.assertEqual(len(decorated_tools), 6)
+        slash_exts = [ext for ext in plugin.extensions if type(ext).__name__ == "SlashCommand"]
+        self.assertEqual([c.name for c in slash_exts], ["apple-docs"])
 
-    def test_register_exposes_bundled_apple_docs_skill(self):
-        mock_ctx = MagicMock()
-        registered_skills = []
+        cli_exts = [ext for ext in plugin.extensions if type(ext).__name__ == "CliCommand"]
+        cli_names = {c.name for c in cli_exts}
+        self.assertEqual(
+            cli_names,
+            {
+                "apple-docs demo",
+                "apple-docs status",
+                "apple-docs search",
+                "apple-docs idiom",
+                "apple-docs doc",
+            },
+        )
 
-        def mock_register_skill(name, path, description="", frontmatter=None):
-            registered_skills.append({"name": name, "path": Path(path), "description": description})
+        prompt_surfaces = [s for s in plugin.surfaces if getattr(s, "id", None) == "apple-docs-directives"]
+        self.assertEqual(len(prompt_surfaces), 1)
+        self.assertEqual(prompt_surfaces[0].max_chars, 600)
 
-        mock_ctx.register_skill.side_effect = mock_register_skill
-        mock_ctx.tool = None
-        hermes_plugin.register(mock_ctx)
+        ref_providers = [p for p in plugin.providers if isinstance(p, ContextReferenceProvider)]
+        self.assertEqual(len(ref_providers), 1)
+        self.assertEqual(ref_providers[0].prefix, "apple")
 
-        self.assertEqual(len(registered_skills), 1)
-        self.assertEqual(registered_skills[0]["name"], "apple-docs")
-        self.assertTrue(registered_skills[0]["path"].exists())
-        self.assertTrue(str(registered_skills[0]["path"]).endswith("skills/apple-docs/SKILL.md"))
-        self.assertTrue(len(registered_skills[0]["description"]) > 10)
+    def test_testhost_activation_and_cleanup_lifecycle(self):
+        with TestHost(plugin, services=FakeServices(), plugin_id="apple-doc-plugin") as host:
+            for name in plugin.declarations()["provides_tools"]:
+                self.assertTrue(host.is_tool_available(name))
+        self.assertTrue(host.disposed)
 
-    def test_register_skill_failure_does_not_abort_tool_registration(self):
-        mock_ctx = MagicMock()
-        registered_tools = []
-        mock_ctx.tool = None
-        mock_ctx.register_tool.side_effect = lambda name, **kw: registered_tools.append(name)
-        mock_ctx.register_skill.side_effect = ValueError("Plugin skill already registered")
-
-        hermes_plugin.register(mock_ctx)
-        self.assertEqual(len(registered_tools), 6)
 
 if __name__ == "__main__":
     unittest.main()

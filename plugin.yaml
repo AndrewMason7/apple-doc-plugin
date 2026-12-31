@@ -3,7 +3,7 @@ label: Apple Developer Documentation
 version: 1.1.0
 manifest_version: 2
 api_version: 1
-requires_hermes: '>=0.22.5'
+requires_hermes: '>=1.1.0'
 author: Andrew Mason <https://github.com/AndrewMason7>
 license: MIT
 homepage: https://github.com/AndrewMason7/apple-doc-plugin
@@ -40,11 +40,11 @@ config_schema:
     default: false
     description: 'Route tool calls through the Node.js MCP runtime even when dense vectors are not hydrated.'
 provides_tools:
-  - search_symbols
-  - semantic_search
-  - get_documentation
   - discover_technologies
+  - get_documentation
   - get_version
   - index_info
+  - search_symbols
+  - semantic_search
 provides_hooks:
   - transform_terminal_output

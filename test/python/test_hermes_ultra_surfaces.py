@@ -1,17 +1,18 @@
+import asyncio
 import importlib.util
-import sys
+import json
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+
+from hermes_sdk import terminal
+from hermes_sdk.hooks import TerminalOutput
+from hermes_sdk.providers import ContextReferenceProvider
+from hermes_sdk.testing import FakeServices, TestHost
+
+from bridges.hermes import plugin
+from bridges.hermes.native_engine import get_native_engine
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-BRIDGE_DIR = ROOT_DIR / "bridges" / "hermes"
-for p in (str(ROOT_DIR), str(BRIDGE_DIR)):
-    if p not in sys.path:
-        sys.path.insert(0, p)
-
-import bridges.hermes as hermes_plugin
-from bridges.hermes.native_engine import get_native_engine
 
 
 class TestHermesUltraSurfaces(unittest.TestCase):
@@ -39,59 +40,92 @@ class TestHermesUltraSurfaces(unittest.TestCase):
         self.assertIn("interactiveDismissDisabled", beh_titles)
 
     def test_compiler_diagnostic_hook_behavior(self):
-        hooks = {}
-        mock_ctx = MagicMock()
-        mock_ctx.tool = None
-        mock_ctx.get_config.side_effect = lambda k, default=None: default
-        mock_ctx.register_hook.side_effect = lambda name, cb, **kw: hooks.update({name: cb})
-
-        hermes_plugin.register(mock_ctx)
-        self.assertIn("transform_terminal_output", hooks)
-        hook_fn = hooks["transform_terminal_output"]
-
-        # 1. Non-zero swift build with deprecated symbols gets grounded
         err_out = (
             "ContentView.swift:10:5: warning: 'NavigationView' was deprecated in iOS 16.0\n"
             "ContentView.swift:14:8: error: value of type 'View' has no member 'navigationBarItems'\n"
         )
-        transformed = hook_fn(command="swift build", output=err_out, returncode=1)
-        self.assertIsNotNone(transformed)
-        self.assertIn("[Apple DocC Grounding", transformed)
-        self.assertIn("NavigationStack", transformed)
-        self.assertIn("ToolbarItem", transformed)
 
-        # 2. Successful build (returncode=0) is untouched
-        self.assertIsNone(hook_fn(command="swift build", output="Build complete!", returncode=0))
+        with TestHost(plugin, services=FakeServices(), plugin_id="apple-doc-plugin") as host:
+            # 1. Non-zero swift build with deprecated symbols gets grounded
+            results = host.fire_hook(
+                terminal.transform_output,
+                TerminalOutput(command="swift build", output=err_out, returncode=1),
+            )
+            self.assertEqual(len(results), 1)
+            transformed = results[0]
+            self.assertIsNotNone(transformed)
+            text = transformed if isinstance(transformed, str) else getattr(transformed, "text", str(transformed))
+            self.assertIn("[Apple DocC Grounding", text)
+            self.assertIn("NavigationStack", text)
+            self.assertIn("ToolbarItem", text)
 
-        # 3. Unrelated command is untouched
-        self.assertIsNone(hook_fn(command="pytest -q", output=err_out, returncode=1))
+            # 2. Successful build (returncode=0) is untouched
+            ok_results = host.fire_hook(
+                terminal.transform_output,
+                TerminalOutput(command="swift build", output="Build complete!", returncode=0),
+            )
+            self.assertEqual(ok_results, [None])
+
+            # 3. Unrelated command is untouched
+            unrelated = host.fire_hook(
+                terminal.transform_output,
+                TerminalOutput(command="pytest -q", output=err_out, returncode=1),
+            )
+            self.assertEqual(unrelated, [None])
 
         # 4. Config opt-out disables grounding
-        mock_ctx.get_config.side_effect = lambda k, default=None: False if k == "compiler_grounding" else default
-        self.assertIsNone(hook_fn(command="swift build", output=err_out, returncode=1))
+        with TestHost(
+            plugin,
+            services=FakeServices(settings={"compiler_grounding": False}),
+            plugin_id="apple-doc-plugin",
+        ) as disabled_host:
+            opt_out = disabled_host.fire_hook(
+                terminal.transform_output,
+                TerminalOutput(command="swift build", output=err_out, returncode=1),
+            )
+            self.assertEqual(opt_out, [None])
 
-    def test_slash_command_modes_and_inline_directives(self):
-        commands = {}
-        mock_ctx = MagicMock()
-        mock_ctx.tool = None
-        mock_ctx.register_command.side_effect = lambda name, handler, **kw: commands.update({name: handler})
+    def test_slash_and_cli_commands(self):
+        with TestHost(plugin, services=FakeServices(), plugin_id="apple-doc-plugin") as host:
+            demo_md = host.run_command("apple-docs", "demo")
+            self.assertIn("Apple Docs Ultra", demo_md)
+            self.assertIn("::apple-doc{", demo_md)
 
-        hermes_plugin.register(mock_ctx)
-        self.assertIn("apple-docs", commands)
-        slash = commands["apple-docs"]
+            status_md = host.run_command("apple-docs", "status")
+            self.assertIn("95,899", status_md)
 
-        demo_md = slash("demo")
-        self.assertIn("Apple Docs Ultra", demo_md)
-        self.assertIn("::apple-doc{", demo_md)
+            idiom_md = host.run_command("apple-docs", "idiom SharedPreferences")
+            self.assertIn("AppStorage", idiom_md)
 
-        status_md = slash("status")
-        self.assertIn("95,899", status_md)
+            doc_md = host.run_command("apple-docs", "doc NavigationSplitView")
+            self.assertIn("NavigationSplitView", doc_md)
 
-        idiom_md = slash("idiom SharedPreferences")
-        self.assertIn("AppStorage", idiom_md)
+            cli_status = host.run_command("apple-docs status", {})
+            status_text = cli_status.text if hasattr(cli_status, "text") else str(cli_status)
+            self.assertIn("95,899", status_text)
 
-        doc_md = slash("doc NavigationSplitView")
-        self.assertIn("NavigationSplitView", doc_md)
+            cli_search = host.run_command(
+                "apple-docs search", {"query": "Navigation*View", "framework": "SwiftUI"}
+            )
+            search_text = cli_search.text if hasattr(cli_search, "text") else str(cli_search)
+            self.assertIn("NavigationSplitView", search_text)
+
+    def test_context_reference_provider_autocomplete_and_expand(self):
+        providers = [p for p in plugin.providers if isinstance(p, ContextReferenceProvider)]
+        self.assertEqual(len(providers), 1)
+        provider = providers[0]
+        self.assertEqual(provider.prefix, "apple")
+
+        defaults = asyncio.run(provider.autocomplete("", limit=5))
+        self.assertEqual(len(defaults), 5)
+        self.assertTrue(all(item.text.startswith("@apple:") for item in defaults))
+
+        idiom_hits = asyncio.run(provider.autocomplete("useEffect", limit=5))
+        self.assertTrue(any("useEffect" in item.display for item in idiom_hits))
+
+        expanded = asyncio.run(provider.expand("SwiftUI/NavigationSplitView"))
+        self.assertIsNotNone(expanded)
+        self.assertIn("NavigationSplitView", expanded)
 
     def test_dashboard_plugin_api_routes(self):
         api_path = ROOT_DIR / "dashboard" / "plugin_api.py"
@@ -103,7 +137,9 @@ class TestHermesUltraSurfaces(unittest.TestCase):
         st = mod.get_status()
         self.assertGreaterEqual(st["symbolCount"], 95000)
 
-        sr = mod.search_docs(q="useEffect", mode="semantic", framework="SwiftUI", platform=None, symbol_type=None, limit=5)
+        sr = mod.search_docs(
+            q="useEffect", mode="semantic", framework="SwiftUI", platform=None, symbol_type=None, limit=5
+        )
         self.assertGreater(len(sr["results"]), 0)
 
         idioms = mod.get_idioms(ecosystem="react", q=None)
@@ -117,22 +153,18 @@ class TestHermesUltraSurfaces(unittest.TestCase):
         self.assertTrue(diag["matched"])
         self.assertEqual(diag["findings"][0]["symbol"], "foregroundColor")
 
-        # /doc endpoint verification
         doc = mod.get_doc(path="NavigationSplitView", framework="SwiftUI", live=False)
         self.assertTrue(doc["ok"])
         self.assertEqual(doc["title"], "NavigationSplitView")
 
-        # /doc error handling on missing/empty path
         with self.assertRaises(mod.HTTPException) as ctx_err:
             mod.get_doc(path="")
         self.assertEqual(ctx_err.exception.status_code, 400)
 
-        # /demo endpoint verification
         demo = mod.run_demo()
         self.assertIn("stats", demo)
         self.assertIn("markdown", demo)
 
-        # Direct parameter parsing with defaults and fallbacks
         default_sr = mod.search_docs()
         self.assertIn("results", default_sr)
 
@@ -153,12 +185,6 @@ class TestHermesUltraSurfaces(unittest.TestCase):
         self.assertNotIn("window.hermesDesktop", desktop_js)
 
     def test_dashboard_manifest_entry_resolves_and_registers(self):
-        """The web dashboard resolves `entry` inside dashboard/ and injects it as a
-        <script> for every discovered manifest (defaults: entry=dist/index.js, and a
-        live default tab). A missing entry file means a 404 script fetch and a dead
-        tab, so the bundle must exist and must call register()."""
-        import json
-
         manifest = json.loads(
             (ROOT_DIR / "dashboard" / "manifest.json").read_text(encoding="utf-8")
         )
@@ -171,15 +197,10 @@ class TestHermesUltraSurfaces(unittest.TestCase):
         bundle = entry_path.read_text(encoding="utf-8")
         self.assertIn("window.__HERMES_PLUGIN_SDK__", bundle)
         self.assertIn("window.__HERMES_PLUGINS__.register('apple-doc-plugin'", bundle)
-        # Same-origin only: the SDK fetchers reject absolute cross-origin URLs by
-        # design, and the bundle must not bypass them with a raw fetch.
         self.assertNotIn("fetch(", bundle)
         tab = manifest.get("tab") or {}
         self.assertEqual(tab.get("path"), "/apple-docs")
 
-        # Contract: the bundle's endpoints must match the plugin's own FastAPI
-        # router and the engine's real response fields — pinning the exact 404 /
-        # missing-field class of bug this tab shipped to fix.
         self.assertIn("'/api/plugins/apple-doc-plugin'", bundle)
         for endpoint in ("/status", "/search?q="):
             self.assertIn(endpoint, bundle)
@@ -192,16 +213,81 @@ class TestHermesUltraSurfaces(unittest.TestCase):
             self.assertIn(field, stats)
 
     def test_bridge_child_env_isolates_credentials(self):
-        """The bridge child env must pin APPLE_DOCS_DISABLE_ADC=1 and must not
-        pass through ambient Google credential variables."""
+        """The bridge child env must pin APPLE_DOCS_DISABLE_ADC=1, resolve GEMINI_API_KEY
+        only via injected services.secrets resolver, and never inherit ambient Google credentials."""
         from bridges.hermes import hermes_bridge
 
         env = hermes_bridge._build_isolated_child_env()
         self.assertEqual(env.get("APPLE_DOCS_DISABLE_ADC"), "1")
+        self.assertNotIn("GEMINI_API_KEY", env)
         self.assertNotIn("GOOGLE_APPLICATION_CREDENTIALS", env)
         self.assertNotIn("GOOGLE_API_KEY", env)
         self.assertNotIn("GOOGLE_CLOUD_PROJECT", env)
         self.assertIn("PATH", env)
+
+        env_with_secret = hermes_bridge._build_isolated_child_env(
+            secret_resolver=lambda key: "profile-scoped-key" if key == "GEMINI_API_KEY" else None
+        )
+        self.assertEqual(env_with_secret.get("GEMINI_API_KEY"), "profile-scoped-key")
+        self.assertEqual(env_with_secret.get("APPLE_DOCS_DISABLE_ADC"), "1")
+
+    def test_docc_ssrf_and_prompt_injection_guards(self):
+        """Regression E2.1 + E2.3: reject traversal/query/fragment DocC paths and javascript: links."""
+        from bridges.hermes import native_engine as ne
+
+        for bad in (
+            "documentation/../../../x?a=b#",
+            "/documentation/swiftui/view?token=1",
+            "https://evil.example/documentation/swiftui/view",
+            "other/path",
+        ):
+            self.assertIsNone(self.engine._fetch_live_docc_json(bad))
+
+        rendered_link = ne._format_inline_docc(
+            [{"type": "link", "title": "Docs", "destination": "javascript:alert(1)"}]
+        )
+        self.assertNotIn("javascript:", rendered_link)
+
+        doc_md = self.engine.render_documentation_markdown(
+            {
+                "ok": True,
+                "title": "TestSym",
+                "framework": "SwiftUI",
+                "kind": "struct",
+                "path": "/documentation/swiftui/testsym",
+                "source": "offline-db+docc-cdn",
+                "abstract": 'Try ::apple-doc{title="Injected"}',
+                "declaration": "```swift\nstruct TestSym {}\n```",
+            },
+            concise=False,
+        )
+        self.assertNotIn("::apple-doc{", doc_md)
+        self.assertIn("````swift", doc_md)
+
+    def test_context_ref_expand_resolves_once_and_stats_expose_live_telemetry(self):
+        """Regression E1.7 + E5.6: expand() resolves once and stats include dbSizeMb/dbMode/ftsHealthy."""
+        stats = self.engine.get_index_stats()
+        self.assertGreater(stats.get("dbSizeMb", 0), 0)
+        self.assertEqual(stats.get("dbMode"), "read-only")
+        self.assertTrue(stats.get("ftsHealthy"))
+
+        providers = [p for p in plugin.providers if isinstance(p, ContextReferenceProvider)]
+        provider = providers[0]
+        calls = 0
+        orig = self.engine.get_documentation_data
+
+        def counted(*a, **kw):
+            nonlocal calls
+            calls += 1
+            return orig(*a, **kw)
+
+        self.engine.get_documentation_data = counted
+        try:
+            out = asyncio.run(provider.expand("SwiftUI/NavigationSplitView"))
+            self.assertIsNotNone(out)
+            self.assertEqual(calls, 1)
+        finally:
+            self.engine.get_documentation_data = orig
 
 
 if __name__ == "__main__":

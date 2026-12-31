@@ -1,13 +1,11 @@
 """
 Apple Developer Documentation Plugin for Hermes Agent.
 
-Exposes native tools for offline Apple API documentation search, SQLite FTS5 matching,
-and Apple DocC extraction.
+Exposes the `hermes_sdk.Plugin` instance providing offline Apple API documentation
+search, SQLite FTS5 matching, Apple DocC extraction, Swift compiler grounding,
+`/apple-docs` commands, and `@apple:` context references.
 """
 
-try:
-    from .bridges.hermes import register, TOOL_DEFINITIONS
-except (ImportError, ValueError):
-    from bridges.hermes import register, TOOL_DEFINITIONS
+from .bridges.hermes import plugin
 
-__all__ = ["register", "TOOL_DEFINITIONS"]
+__all__ = ["plugin"]

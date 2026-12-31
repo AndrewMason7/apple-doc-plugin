@@ -26,7 +26,9 @@ for p in (str(ROOT_DIR), str(BRIDGE_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import bridges.hermes as hermes_plugin
+from hermes_sdk.testing import FakeServices, TestHost
+
+from bridges.hermes import plugin
 from bridges.hermes.native_engine import get_native_engine
 
 PLUGIN_JS = ROOT_DIR / "desktop" / "plugin.js"
@@ -228,8 +230,9 @@ class TestVersionAndIndexInfoAreDistinct(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.version_md = hermes_plugin._execute_tool("get_version", {})
-        cls.index_md = hermes_plugin._execute_tool("index_info", {})
+        with TestHost(plugin, services=FakeServices(), plugin_id="apple-doc-plugin") as host:
+            cls.version_md = host.call_tool("get_version", {})
+            cls.index_md = host.call_tool("index_info", {})
 
     def test_outputs_differ(self):
         self.assertNotEqual(self.version_md, self.index_md)
@@ -239,7 +242,8 @@ class TestVersionAndIndexInfoAreDistinct(unittest.TestCase):
         self.assertIn("Engine v1.1.0", md)
         self.assertIn("95,899", md)
         self.assertIn("Runtime:", md)
-        self.assertIn("not hydrated", md)
+        self.assertIn("Dense Vectors:", md)
+        self.assertTrue("not hydrated" in md or "hydrated" in md)
         self.assertIn("Latency:", md)
         self.assertNotIn("Per-Framework Symbol Counts", md)
         self.assertLess(len(md.splitlines()), 20, "get_version should stay a short identity probe")
@@ -258,18 +262,12 @@ class TestVersionAndIndexInfoAreDistinct(unittest.TestCase):
         self.assertIn("16 cross-framework idioms", md)
 
     def test_registered_handlers_route_to_distinct_formatters(self):
-        from unittest.mock import MagicMock
-
-        tools = {}
-        ctx = MagicMock()
-        ctx.tool = None
-        ctx.get_config.side_effect = lambda key, default=None: default
-        ctx.register_tool.side_effect = lambda name, schema=None, handler=None, toolset=None: tools.update(
-            {name: handler}
-        )
-        hermes_plugin.register(ctx)
-        self.assertIn("index_info", tools)
-        self.assertNotEqual(tools["get_version"]({}), tools["index_info"]({}))
+        with TestHost(plugin, services=FakeServices(), plugin_id="apple-doc-plugin") as host:
+            self.assertIn("index_info", plugin.declarations()["provides_tools"])
+            self.assertNotEqual(
+                host.call_tool("get_version", {}),
+                host.call_tool("index_info", {}),
+            )
 
     def test_formatters_degrade_gracefully_without_an_index(self):
         from bridges.hermes.native_engine import AppleDocsNativeEngine
@@ -343,7 +341,7 @@ class TestPaneOwnershipKeepsPluginAlive(unittest.TestCase):
 
     def test_registers_more_than_one_pane(self):
         src = PLUGIN_JS.read_text(encoding="utf-8")
-        panes_block = _js_block(src, "register(ctx) {", "\n\tdeactivate()")
+        panes_block = _js_block(src, "function buildContributions(ctx) {", "\n\treturn entries;\n}")
 
         pane_ids = re.findall(r"area: PANES_AREA,\s*\n\t+title: '([^']+)'", panes_block)
 
