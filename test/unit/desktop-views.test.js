@@ -7,14 +7,16 @@ test('views, panes, and statusbar chip export valid React components and helpers
 		await import('../../desktop/src/views/settings/AppleDocsSemanticPage.js');
 	const { AppleDocsSidePane } =
 		await import('../../desktop/src/views/panes/AppleDocsSidePane.js');
-	const { AppleDocsCompilerPane } =
+	const { CompactCompilerLab } =
 		await import('../../desktop/src/views/panes/AppleDocsCompilerPane.js');
 	const { AppleDocsStatusChip, formatCompactCount } =
 		await import('../../desktop/src/views/status/AppleDocsStatusChip.js');
+	const { setSidePaneTab } =
+		await import('../../desktop/src/services/host-bridge.js');
 
 	assert.equal(typeof AppleDocsSemanticPage, 'function');
 	assert.equal(typeof AppleDocsSidePane, 'function');
-	assert.equal(typeof AppleDocsCompilerPane, 'function');
+	assert.equal(typeof CompactCompilerLab, 'function');
 	assert.equal(typeof AppleDocsStatusChip, 'function');
 
 	assert.equal(formatCompactCount(118255), '118.3k');
@@ -24,12 +26,18 @@ test('views, panes, and statusbar chip export valid React components and helpers
 	const settingsEl = AppleDocsSemanticPage({ ctx: {}, inSettings: true });
 	assert.ok(settingsEl && settingsEl.props);
 
-	// Render side pane
+	// Render side pane (Docs tab and Xcode Errors tab)
+	setSidePaneTab('docs');
 	const sideEl = AppleDocsSidePane({ ctx: {} });
 	assert.ok(sideEl && sideEl.props);
 
-	// Render compiler pane
-	const compilerEl = AppleDocsCompilerPane({ ctx: {} });
+	setSidePaneTab('errors');
+	const sideErrorsEl = AppleDocsSidePane({ ctx: {} });
+	assert.ok(sideErrorsEl && sideErrorsEl.props);
+	setSidePaneTab('docs');
+
+	// Render compact compiler lab
+	const compilerEl = CompactCompilerLab({ ctx: {} });
 	assert.ok(compilerEl && compilerEl.props);
 
 	// Render status chip

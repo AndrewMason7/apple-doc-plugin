@@ -1,13 +1,12 @@
 /**
- * Apple Developer Documentation Studio — Hermes Desktop Plugin (`desktop/plugin.js`).
+ * Apple Developer Documentation — Hermes Desktop Plugin (`desktop/plugin.js`).
  *
  * Surfaces contributed strictly via `@hermes/plugin-sdk`:
- *  1. Workspace Page (`ROUTES_AREA`: `/apple-docs`) + Sidebar Nav (`SIDEBAR_NAV_AREA`)
- *     - 118.3k Symbol & DocC Explorer
- *     - Cross-Framework Idiom Rosetta Stone (React / Web CSS / Android Kotlin -> SwiftUI & Swift 6)
- *     - Swift / Xcode Compiler Diagnostic Grounding Lab (live simulator for `transform_terminal_output`)
- *     - 49-Framework Index Coverage & 1-Click Judge Showcase
- *  2. Dockable Right Inspector Pane (`PANES_AREA`: quick Apple API lookup beside chat)
+ *  1. Unified Dockable Right Pane (`PANES_AREA`: `inspector-pane`)
+ *     - Docs tab: 118.3k iOS 27.4 symbol search, idiom bridge, and DocC inspector beside chat
+ *     - Xcode Errors tab: offline Swift / Xcode compiler diagnostic grounding lab
+ *  2. Native Plugin Settings (`SETTINGS_PLUGINS_AREA` via `ctx.registerSettingsPage`)
+ *     - Semantic Search & Embeddings configuration (GGUF, Gemini API, MRL, RRF tuning)
  *  3. Inline Transcript Directive (`TRANSCRIPT_DIRECTIVE_AREA`: `::apple-doc{...}` rich API cards in chat)
  *  4. Statusbar Readiness Chip (`STATUSBAR_AREAS.right`) + Command Palette (`PALETTE_AREA`)
  */

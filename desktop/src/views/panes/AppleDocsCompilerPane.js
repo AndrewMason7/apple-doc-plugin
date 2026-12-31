@@ -2,7 +2,6 @@ import { useMemo, useState } from 'react';
 import {
 	Badge,
 	Button,
-	Codicon,
 	ScrollArea,
 	Textarea,
 	useMutation,
@@ -19,8 +18,6 @@ import {
 	extractBareSymbolName,
 	formatAppleRef,
 	insertIntoChatComposer,
-	safeHaptic,
-	safeOpenPane,
 } from '../../services/host-bridge.js';
 
 export function CompactCompilerLab({
@@ -300,22 +297,40 @@ export function CompactCompilerLab({
 																	'text-[10px] font-mono text-(--ui-text-primary) truncate',
 																children: `→ ${replacementText}`,
 															}),
-															cleanInsertToken
-																? jsx(Button, {
-																		size: 'xs',
-																		variant: 'ghost',
-																		onClick: () =>
-																			insertIntoChatComposer(
-																				ctx,
-																				formatAppleRef(
-																					f.framework,
-																					cleanInsertToken,
-																				),
-																				false,
-																			),
-																		children: 'Insert @apple:',
-																	})
-																: null,
+															jsxs('div', {
+																className: 'flex items-center gap-1 shrink-0',
+																children: [
+																	typeof onInspectFinding === 'function' &&
+																	cleanInsertToken
+																		? jsx(Button, {
+																				size: 'xs',
+																				variant: 'ghost',
+																				onClick: () =>
+																					onInspectFinding({
+																						query: cleanInsertToken,
+																						framework: f.framework,
+																					}),
+																				children: 'Docs →',
+																			})
+																		: null,
+																	cleanInsertToken
+																		? jsx(Button, {
+																				size: 'xs',
+																				variant: 'ghost',
+																				onClick: () =>
+																					insertIntoChatComposer(
+																						ctx,
+																						formatAppleRef(
+																							f.framework,
+																							cleanInsertToken,
+																						),
+																						false,
+																					),
+																				children: 'Insert @apple:',
+																			})
+																		: null,
+																],
+															}),
 														],
 													})
 												: null,
@@ -337,64 +352,6 @@ export function CompactCompilerLab({
 							}),
 				}),
 			}),
-		],
-	});
-}
-
-/**
- * Second docked pane: the Xcode Error Hook Lab, standalone.
- *
- * Not decoration — the desktop pane shell treats a plugin that owns exactly ONE
- * pane as disposable: closing that pane calls `setPluginEnabled(pluginId,
- * false)`, which unregisters every contribution the plugin ever made (the
- * sessions-sidebar row, the /apple-docs page, the statusbar chip, the palette
- * commands). With two panes, closing either one only dismisses that pane, so
- * the Apple Docs entry point can never be nuked by closing the docked studio.
- */
-export function AppleDocsCompilerPane({ ctx }) {
-	const t = usePluginI18n(PLUGIN_ID);
-
-	return jsxs('div', {
-		className: 'h-full w-full flex flex-col overflow-hidden p-3 gap-2',
-		children: [
-			jsxs('div', {
-				className: 'flex items-center justify-between gap-2 shrink-0',
-				children: [
-					jsxs('div', {
-						className: 'flex items-center gap-1.5 min-w-0',
-						children: [
-							jsx(Codicon, {
-								name: 'warning',
-								className: 'text-(--ui-accent) shrink-0',
-							}),
-							jsxs('div', {
-								className: 'min-w-0',
-								children: [
-									jsx('div', {
-										className:
-											'text-xs font-semibold text-(--ui-text-primary) truncate',
-										children: t('compilerPaneTitle'),
-									}),
-									jsx('div', {
-										className: 'text-[10px] text-(--ui-text-tertiary) truncate',
-										children: t('compilerPaneSubtitle'),
-									}),
-								],
-							}),
-						],
-					}),
-					jsx(Button, {
-						size: 'xs',
-						variant: 'ghost',
-						onClick: () => {
-							safeHaptic('tap');
-							safeOpenPane('inspector-pane');
-						},
-						children: 'Docs',
-					}),
-				],
-			}),
-			jsx(CompactCompilerLab, { ctx, rows: 5 }),
 		],
 	});
 }

@@ -1,9 +1,9 @@
 /**
- * Apple Developer Documentation Studio — Hermes Desktop Plugin (`desktop/plugin.js`).
+ * Apple Developer Documentation — Hermes Desktop Plugin (`desktop/plugin.js`).
  *
  * Surfaces contributed strictly via `@hermes/plugin-sdk`:
- *  1. Dockable Right Panes (`PANES_AREA`: Apple Docs Lookup + Xcode Compiler Hook beside chat)
- *  2. Semantic Search & Embeddings Settings (`SETTINGS_PLUGINS_AREA` via `ctx.registerSettingsPage` + `/apple-docs/semantic`)
+ *  1. Unified Dockable Right Pane (`PANES_AREA`: Apple Docs Lookup + Xcode Errors tabs beside chat)
+ *  2. Semantic Search & Embeddings Settings (`SETTINGS_PLUGINS_AREA` via `ctx.registerSettingsPage`)
  *     - In-process local GGUF / Apple Silicon Metal GPU acceleration
  *     - Hermes profile secret guidance (Catalog Rule 11 compliant)
  *     - MRL vector dimension selector & hybrid fusion (RRF) tuning
@@ -29,8 +29,6 @@ import {
 	Input,
 	PALETTE_AREA,
 	PANES_AREA,
-	ROUTES_AREA,
-	RowButton,
 	ScrollArea,
 	SearchField,
 	SegmentedControl,
@@ -39,15 +37,10 @@ import {
 	SelectItem,
 	SelectTrigger,
 	SelectValue,
-	Separator,
 	SETTINGS_PLUGINS_AREA,
-	SIDEBAR_NAV_AREA,
 	STATUSBAR_AREAS,
 	StatusDot,
 	Switch,
-	Tabs,
-	TabsList,
-	TabsTrigger,
 	Textarea,
 	Tip,
 	TRANSCRIPT_DIRECTIVE_AREA,
@@ -635,6 +628,36 @@ function safeOpenPane(paneId = 'inspector-pane') {
 		}
 	} catch {}
 	return false;
+}
+
+let activeSidePaneTab = 'docs';
+const sidePaneTabListeners = new Set();
+
+function getSidePaneTab() {
+	return activeSidePaneTab;
+}
+
+function setSidePaneTab(tab) {
+	const normalized = tab === 'errors' ? 'errors' : 'docs';
+	activeSidePaneTab = normalized;
+	for (const listener of sidePaneTabListeners) {
+		try {
+			listener(normalized);
+		} catch {}
+	}
+}
+
+function subscribeSidePaneTab(listener) {
+	if (typeof listener !== 'function') return () => {};
+	sidePaneTabListeners.add(listener);
+	return () => {
+		sidePaneTabListeners.delete(listener);
+	};
+}
+
+function clearSidePaneTabListeners() {
+	sidePaneTabListeners.clear();
+	activeSidePaneTab = 'docs';
 }
 
 function safeNotify(message, kind = 'info') {
@@ -3760,22 +3783,40 @@ function CompactCompilerLab({
 																	'text-[10px] font-mono text-(--ui-text-primary) truncate',
 																children: `→ ${replacementText}`,
 															}),
-															cleanInsertToken
-																? jsx(Button, {
-																		size: 'xs',
-																		variant: 'ghost',
-																		onClick: () =>
-																			insertIntoChatComposer(
-																				ctx,
-																				formatAppleRef(
-																					f.framework,
-																					cleanInsertToken,
-																				),
-																				false,
-																			),
-																		children: 'Insert @apple:',
-																	})
-																: null,
+															jsxs('div', {
+																className: 'flex items-center gap-1 shrink-0',
+																children: [
+																	typeof onInspectFinding === 'function' &&
+																	cleanInsertToken
+																		? jsx(Button, {
+																				size: 'xs',
+																				variant: 'ghost',
+																				onClick: () =>
+																					onInspectFinding({
+																						query: cleanInsertToken,
+																						framework: f.framework,
+																					}),
+																				children: 'Docs →',
+																			})
+																		: null,
+																	cleanInsertToken
+																		? jsx(Button, {
+																				size: 'xs',
+																				variant: 'ghost',
+																				onClick: () =>
+																					insertIntoChatComposer(
+																						ctx,
+																						formatAppleRef(
+																							f.framework,
+																							cleanInsertToken,
+																						),
+																						false,
+																					),
+																				children: 'Insert @apple:',
+																			})
+																		: null,
+																],
+															}),
 														],
 													})
 												: null,
@@ -3801,70 +3842,28 @@ function CompactCompilerLab({
 	});
 }
 
-/**
- * Second docked pane: the Xcode Error Hook Lab, standalone.
- *
- * Not decoration — the desktop pane shell treats a plugin that owns exactly ONE
- * pane as disposable: closing that pane calls `setPluginEnabled(pluginId,
- * false)`, which unregisters every contribution the plugin ever made (the
- * sessions-sidebar row, the /apple-docs page, the statusbar chip, the palette
- * commands). With two panes, closing either one only dismisses that pane, so
- * the Apple Docs entry point can never be nuked by closing the docked studio.
- */
-function AppleDocsCompilerPane({ ctx }) {
-	const t = usePluginI18n(PLUGIN_ID);
-
-	return jsxs('div', {
-		className: 'h-full w-full flex flex-col overflow-hidden p-3 gap-2',
-		children: [
-			jsxs('div', {
-				className: 'flex items-center justify-between gap-2 shrink-0',
-				children: [
-					jsxs('div', {
-						className: 'flex items-center gap-1.5 min-w-0',
-						children: [
-							jsx(Codicon, {
-								name: 'warning',
-								className: 'text-(--ui-accent) shrink-0',
-							}),
-							jsxs('div', {
-								className: 'min-w-0',
-								children: [
-									jsx('div', {
-										className:
-											'text-xs font-semibold text-(--ui-text-primary) truncate',
-										children: t('compilerPaneTitle'),
-									}),
-									jsx('div', {
-										className: 'text-[10px] text-(--ui-text-tertiary) truncate',
-										children: t('compilerPaneSubtitle'),
-									}),
-								],
-							}),
-						],
-					}),
-					jsx(Button, {
-						size: 'xs',
-						variant: 'ghost',
-						onClick: () => {
-							safeHaptic('tap');
-							safeOpenPane('inspector-pane');
-						},
-						children: 'Docs',
-					}),
-				],
-			}),
-			jsx(CompactCompilerLab, { ctx, rows: 5 }),
-		],
-	});
-}
-
 // --- Module: desktop/src/views/panes/AppleDocsSidePane.js ---
 function AppleDocsSidePane({ ctx }) {
+	const [activeTab, setActiveTab] = useState(() => getSidePaneTab());
 	const [q, setQ] = useState('');
 	const [framework, setFramework] = useState('');
 	const [searchMode, setSearchMode] = useState('semantic');
 	const [selectedSymbol, setSelectedSymbol] = useState(null);
+
+	useEffect(() => subscribeSidePaneTab(setActiveTab), []);
+
+	const handleTabChange = (nextTab) => {
+		const normalized = nextTab === 'errors' ? 'errors' : 'docs';
+		setActiveTab(normalized);
+		setSidePaneTab(normalized);
+	};
+
+	const handleInspectFinding = ({ query, framework: fw } = {}) => {
+		setSelectedSymbol(null);
+		if (typeof query === 'string') setQ(query);
+		if (typeof fw === 'string') setFramework(fw);
+		handleTabChange('docs');
+	};
 
 	const debouncedQ = useDebouncedValue(q, 180, ctx);
 	const targetQ = debouncedQ.trim();
@@ -3964,178 +3963,205 @@ function AppleDocsSidePane({ ctx }) {
 				],
 			}),
 
-			selectedSymbol
-				? jsxs('div', {
-						className: 'flex-1 min-h-0 flex flex-col',
-						children: [
-							jsxs('div', {
-								className:
-									'px-2.5 py-1.5 border-b border-(--ui-stroke-secondary) flex items-center justify-between gap-2 shrink-0 bg-(--ui-bg-secondary)',
-								children: [
-									jsx(Button, {
-										size: 'xs',
-										variant: 'ghost',
-										onClick: () => setSelectedSymbol(null),
-										children: '← Results',
-									}),
-									jsx('span', {
-										className:
-											'text-[10px] font-mono text-(--ui-text-tertiary) truncate max-w-[180px]',
-										children: selectedSymbol.title,
-									}),
-								],
-							}),
-							jsx('div', {
-								className: 'flex-1 min-h-0',
-								children: jsx(SymbolInspectorDetail, {
-									ctx,
-									item: selectedSymbol,
-									liveDoc,
-									loadingDoc,
-								}),
-							}),
-						],
+			jsx('div', {
+				className:
+					'px-3 py-2 border-b border-(--ui-stroke-secondary) shrink-0 bg-(--ui-bg-primary)',
+				children: jsx(SegmentedControl, {
+					value: activeTab,
+					onChange: handleTabChange,
+					options: [
+						{ id: 'docs', label: 'Docs' },
+						{ id: 'errors', label: 'Xcode Errors' },
+					],
+				}),
+			}),
+
+			activeTab === 'errors'
+				? jsx('div', {
+						className: 'flex-1 min-h-0 flex flex-col overflow-hidden p-3 gap-2',
+						children: jsx(CompactCompilerLab, {
+							ctx,
+							rows: 5,
+							onInspectFinding: handleInspectFinding,
+						}),
 					})
-				: jsxs('div', {
-						className: 'flex-1 min-h-0 flex flex-col p-3 gap-2.5',
-						children: [
-							jsx(SearchField, {
-								value: q,
-								onChange: (e) =>
-									setQ(typeof e === 'string' ? e : (e?.target?.value ?? '')),
-								placeholder: 'Search symbols, Grid*, or React idiom…',
-							}),
-							jsxs('div', {
-								className: 'flex items-center gap-2',
-								children: [
-									jsxs(Select, {
-										value: framework || '__all__',
-										onValueChange: (val) =>
-											setFramework(val === '__all__' ? '' : val),
-										children: [
-											jsx(SelectTrigger, {
-												size: 'sm',
-												className: 'flex-1 min-w-0',
-												children: jsx(SelectValue, {
-													placeholder: 'All Frameworks',
-												}),
-											}),
-											jsxs(SelectContent, {
-												children: TOP_FRAMEWORK_PILLS.map((fw) =>
-													jsx(
-														SelectItem,
-														{
-															value: fw || '__all__',
-															children: fw || 'All Frameworks',
-														},
-														fw || '__all__',
-													),
-												),
-											}),
-										],
-									}),
-									jsx(SegmentedControl, {
-										value: searchMode,
-										onChange: setSearchMode,
-										options: [
-											{ id: 'semantic', label: 'Hybrid' },
-											{ id: 'lexical', label: 'FTS5' },
-										],
-									}),
-								],
-							}),
-							jsx('div', {
-								className: 'text-[10px] text-(--ui-text-tertiary)',
-								children: searching ? 'Searching…' : `${items.length} results`,
-							}),
-							jsx(ScrollArea, {
-								className: 'flex-1 min-h-0',
-								children: items.length
-									? jsxs('div', {
-											className: 'flex flex-col gap-2 pr-1',
-											children: items.map((it) => {
-												const refToken = formatAppleRef(it.framework, it.title);
-												return jsxs(
-													'div',
-													{
-														className:
-															'rounded-lg border border-(--ui-stroke-secondary) p-2.5 flex flex-col gap-1.5 hover:bg-(--ui-control-hover-background)/50 transition-colors',
-														children: [
-															jsxs('button', {
-																type: 'button',
-																className:
-																	'w-full text-left flex flex-col gap-1 cursor-pointer bg-transparent border-0 p-0',
-																onClick: () => setSelectedSymbol(it),
-																children: [
-																	jsxs('div', {
-																		className:
-																			'flex items-center justify-between gap-1.5 w-full',
-																		children: [
-																			jsx('span', {
-																				className:
-																					'font-mono text-[11px] font-semibold text-(--ui-text-primary) truncate',
-																				children: it.title,
-																			}),
-																			jsx(Badge, {
-																				variant: 'muted',
-																				className: 'text-[9px] shrink-0',
-																				children: it.framework,
-																			}),
-																		],
-																	}),
-																	it.abstract
-																		? jsx('span', {
-																				className:
-																					'text-[11px] text-(--ui-text-tertiary) line-clamp-2',
-																				children: it.abstract,
-																			})
-																		: null,
-																],
-															}),
-															jsxs('div', {
-																className:
-																	'flex items-center justify-between gap-1 pt-1 border-t border-(--ui-stroke-secondary)/40',
-																children: [
-																	jsx(Button, {
-																		size: 'xs',
-																		variant: 'ghost',
-																		onClick: () => setSelectedSymbol(it),
-																		children: 'Docs →',
-																	}),
-																	jsx(Button, {
-																		size: 'xs',
-																		variant: 'ghost',
-																		onClick: () =>
-																			insertIntoChatComposer(
-																				ctx,
-																				refToken,
-																				false,
-																			),
-																		children: 'Insert @apple:',
-																	}),
-																],
-															}),
-														],
-													},
-													it.id || it.path,
-												);
-											}),
-										})
-									: jsx(EmptyState, {
-											title: hasQuery
-												? searching
-													? 'Searching Apple Docs…'
-													: 'No matching symbols'
-												: 'Search Apple Docs',
-											description: hasQuery
-												? searching
-													? 'Querying the offline documentation index.'
-													: 'Try a broader query or switch framework.'
-												: 'Type a symbol name, wildcard (Grid*), or React idiom.',
+				: selectedSymbol
+					? jsxs('div', {
+							className: 'flex-1 min-h-0 flex flex-col',
+							children: [
+								jsxs('div', {
+									className:
+										'px-2.5 py-1.5 border-b border-(--ui-stroke-secondary) flex items-center justify-between gap-2 shrink-0 bg-(--ui-bg-secondary)',
+									children: [
+										jsx(Button, {
+											size: 'xs',
+											variant: 'ghost',
+											onClick: () => setSelectedSymbol(null),
+											children: '← Results',
 										}),
-							}),
-						],
-					}),
+										jsx('span', {
+											className:
+												'text-[10px] font-mono text-(--ui-text-tertiary) truncate max-w-[180px]',
+											children: selectedSymbol.title,
+										}),
+									],
+								}),
+								jsx('div', {
+									className: 'flex-1 min-h-0',
+									children: jsx(SymbolInspectorDetail, {
+										ctx,
+										item: selectedSymbol,
+										liveDoc,
+										loadingDoc,
+									}),
+								}),
+							],
+						})
+					: jsxs('div', {
+							className: 'flex-1 min-h-0 flex flex-col p-3 gap-2.5',
+							children: [
+								jsx(SearchField, {
+									value: q,
+									onChange: (e) =>
+										setQ(typeof e === 'string' ? e : (e?.target?.value ?? '')),
+									placeholder: 'Search symbols, Grid*, or React idiom…',
+								}),
+								jsxs('div', {
+									className: 'flex items-center gap-2',
+									children: [
+										jsxs(Select, {
+											value: framework || '__all__',
+											onValueChange: (val) =>
+												setFramework(val === '__all__' ? '' : val),
+											children: [
+												jsx(SelectTrigger, {
+													size: 'sm',
+													className: 'flex-1 min-w-0',
+													children: jsx(SelectValue, {
+														placeholder: 'All Frameworks',
+													}),
+												}),
+												jsxs(SelectContent, {
+													children: TOP_FRAMEWORK_PILLS.map((fw) =>
+														jsx(
+															SelectItem,
+															{
+																value: fw || '__all__',
+																children: fw || 'All Frameworks',
+															},
+															fw || '__all__',
+														),
+													),
+												}),
+											],
+										}),
+										jsx(SegmentedControl, {
+											value: searchMode,
+											onChange: setSearchMode,
+											options: [
+												{ id: 'semantic', label: 'Hybrid' },
+												{ id: 'lexical', label: 'FTS5' },
+											],
+										}),
+									],
+								}),
+								jsx('div', {
+									className: 'text-[10px] text-(--ui-text-tertiary)',
+									children: searching
+										? 'Searching…'
+										: `${items.length} results`,
+								}),
+								jsx(ScrollArea, {
+									className: 'flex-1 min-h-0',
+									children: items.length
+										? jsxs('div', {
+												className: 'flex flex-col gap-2 pr-1',
+												children: items.map((it) => {
+													const refToken = formatAppleRef(
+														it.framework,
+														it.title,
+													);
+													return jsxs(
+														'div',
+														{
+															className:
+																'rounded-lg border border-(--ui-stroke-secondary) p-2.5 flex flex-col gap-1.5 hover:bg-(--ui-control-hover-background)/50 transition-colors',
+															children: [
+																jsxs('button', {
+																	type: 'button',
+																	className:
+																		'w-full text-left flex flex-col gap-1 cursor-pointer bg-transparent border-0 p-0',
+																	onClick: () => setSelectedSymbol(it),
+																	children: [
+																		jsxs('div', {
+																			className:
+																				'flex items-center justify-between gap-1.5 w-full',
+																			children: [
+																				jsx('span', {
+																					className:
+																						'font-mono text-[11px] font-semibold text-(--ui-text-primary) truncate',
+																					children: it.title,
+																				}),
+																				jsx(Badge, {
+																					variant: 'muted',
+																					className: 'text-[9px] shrink-0',
+																					children: it.framework,
+																				}),
+																			],
+																		}),
+																		it.abstract
+																			? jsx('span', {
+																					className:
+																						'text-[11px] text-(--ui-text-tertiary) line-clamp-2',
+																					children: it.abstract,
+																				})
+																			: null,
+																	],
+																}),
+																jsxs('div', {
+																	className:
+																		'flex items-center justify-between gap-1 pt-1 border-t border-(--ui-stroke-secondary)/40',
+																	children: [
+																		jsx(Button, {
+																			size: 'xs',
+																			variant: 'ghost',
+																			onClick: () => setSelectedSymbol(it),
+																			children: 'Docs →',
+																		}),
+																		jsx(Button, {
+																			size: 'xs',
+																			variant: 'ghost',
+																			onClick: () =>
+																				insertIntoChatComposer(
+																					ctx,
+																					refToken,
+																					false,
+																				),
+																			children: 'Insert @apple:',
+																		}),
+																	],
+																}),
+															],
+														},
+														it.id || it.path,
+													);
+												}),
+											})
+										: jsx(EmptyState, {
+												title: hasQuery
+													? searching
+														? 'Searching Apple Docs…'
+														: 'No matching symbols'
+													: 'Search Apple Docs',
+												description: hasQuery
+													? searching
+														? 'Querying the offline documentation index.'
+														: 'Try a broader query or switch framework.'
+													: 'Type a symbol name, wildcard (Grid*), or React idiom.',
+											}),
+								}),
+							],
+						}),
 		],
 	});
 }
@@ -4262,6 +4288,7 @@ function AppleDocsSemanticPage({ ctx, inSettings = false }) {
 
 function runDisposers(disposers) {
 	clearSemanticConfigListeners();
+	clearSidePaneTabListeners();
 	for (const dispose of disposers) {
 		try {
 			if (typeof dispose === 'function') dispose();
@@ -4362,20 +4389,6 @@ function buildContributions(ctx) {
 			render: () => jsx(AppleDocsSidePane, { ctx }),
 		},
 		{
-			// Second pane stacks as a tab in the same right column (no separate
-			// `dock` edge split) and keeps Close as a dismiss instead of
-			// disabling the entire plugin.
-			id: 'compiler-pane',
-			area: PANES_AREA,
-			title: 'Apple Docs: Xcode Errors',
-			data: {
-				placement: 'right',
-				width: '380px',
-				collapsible: true,
-			},
-			render: () => jsx(AppleDocsCompilerPane, { ctx }),
-		},
-		{
 			id: 'inline-directive',
 			area: TRANSCRIPT_DIRECTIVE_AREA,
 			data: {
@@ -4414,6 +4427,7 @@ function buildContributions(ctx) {
 					'pane',
 				],
 				run: () => {
+					setSidePaneTab('docs');
 					safeOpenPane('inspector-pane');
 				},
 			},
@@ -4454,7 +4468,8 @@ function buildContributions(ctx) {
 					'compiler',
 				],
 				run: () => {
-					safeOpenPane('compiler-pane');
+					setSidePaneTab('errors');
+					safeOpenPane('inspector-pane');
 				},
 			},
 		},
@@ -4474,15 +4489,14 @@ function buildContributions(ctx) {
 
 // --- Module: desktop/src/index.js ---
 /**
- * Apple Developer Documentation Studio — Hermes Desktop Plugin (`desktop/plugin.js`).
+ * Apple Developer Documentation — Hermes Desktop Plugin (`desktop/plugin.js`).
  *
  * Surfaces contributed strictly via `@hermes/plugin-sdk`:
- *  1. Workspace Page (`ROUTES_AREA`: `/apple-docs`) + Sidebar Nav (`SIDEBAR_NAV_AREA`)
- *     - 118.3k Symbol & DocC Explorer
- *     - Cross-Framework Idiom Rosetta Stone (React / Web CSS / Android Kotlin -> SwiftUI & Swift 6)
- *     - Swift / Xcode Compiler Diagnostic Grounding Lab (live simulator for `transform_terminal_output`)
- *     - 49-Framework Index Coverage & 1-Click Judge Showcase
- *  2. Dockable Right Inspector Pane (`PANES_AREA`: quick Apple API lookup beside chat)
+ *  1. Unified Dockable Right Pane (`PANES_AREA`: `inspector-pane`)
+ *     - Docs tab: 118.3k iOS 27.4 symbol search, idiom bridge, and DocC inspector beside chat
+ *     - Xcode Errors tab: offline Swift / Xcode compiler diagnostic grounding lab
+ *  2. Native Plugin Settings (`SETTINGS_PLUGINS_AREA` via `ctx.registerSettingsPage`)
+ *     - Semantic Search & Embeddings configuration (GGUF, Gemini API, MRL, RRF tuning)
  *  3. Inline Transcript Directive (`TRANSCRIPT_DIRECTIVE_AREA`: `::apple-doc{...}` rich API cards in chat)
  *  4. Statusbar Readiness Chip (`STATUSBAR_AREAS.right`) + Command Palette (`PALETTE_AREA`)
  */

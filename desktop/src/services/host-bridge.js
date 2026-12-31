@@ -33,6 +33,36 @@ export function safeOpenPane(paneId = 'inspector-pane') {
 	return false;
 }
 
+let activeSidePaneTab = 'docs';
+const sidePaneTabListeners = new Set();
+
+export function getSidePaneTab() {
+	return activeSidePaneTab;
+}
+
+export function setSidePaneTab(tab) {
+	const normalized = tab === 'errors' ? 'errors' : 'docs';
+	activeSidePaneTab = normalized;
+	for (const listener of sidePaneTabListeners) {
+		try {
+			listener(normalized);
+		} catch {}
+	}
+}
+
+export function subscribeSidePaneTab(listener) {
+	if (typeof listener !== 'function') return () => {};
+	sidePaneTabListeners.add(listener);
+	return () => {
+		sidePaneTabListeners.delete(listener);
+	};
+}
+
+export function clearSidePaneTabListeners() {
+	sidePaneTabListeners.clear();
+	activeSidePaneTab = 'docs';
+}
+
 export function safeNotify(message, kind = 'info') {
 	try {
 		if (typeof host?.notify === 'function') {

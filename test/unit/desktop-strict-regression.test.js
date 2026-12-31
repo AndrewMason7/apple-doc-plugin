@@ -298,7 +298,7 @@ test('Strict Regression: full component render trees mount recursively without r
 		await import('../../desktop/src/views/settings/AppleDocsSemanticPage.js');
 	const { AppleDocsSidePane } =
 		await import('../../desktop/src/views/panes/AppleDocsSidePane.js');
-	const { AppleDocsCompilerPane } =
+	const { CompactCompilerLab } =
 		await import('../../desktop/src/views/panes/AppleDocsCompilerPane.js');
 	const { AppleDocsStatusChip } =
 		await import('../../desktop/src/views/status/AppleDocsStatusChip.js');
@@ -345,10 +345,10 @@ test('Strict Regression: full component render trees mount recursively without r
 	assert.ok(sidePane);
 	assert.doesNotThrow(() => evaluateTree(sidePane));
 
-	// 3. Compiler Pane (Xcode Errors)
-	const compilerPane = AppleDocsCompilerPane({ ctx: dummyCtx });
-	assert.ok(compilerPane);
-	assert.doesNotThrow(() => evaluateTree(compilerPane));
+	// 3. Compact Compiler Lab (Xcode Errors tab inside unified Side Pane)
+	const compilerLab = CompactCompilerLab({ ctx: dummyCtx });
+	assert.ok(compilerLab);
+	assert.doesNotThrow(() => evaluateTree(compilerLab));
 
 	// 4. Status Chip
 	const chip = AppleDocsStatusChip({ ctx: dummyCtx });
@@ -493,6 +493,7 @@ test('Strict Regression: runtime register(ctx) produces identical contribution d
 			'studio-route',
 			'sidebar-nav',
 			'semantic-route',
+			'compiler-pane',
 		]);
 		for (const retiredId of RETIRED_CONTRIBUTION_IDS) {
 			assert.equal(

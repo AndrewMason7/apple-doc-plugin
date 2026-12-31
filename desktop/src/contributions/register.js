@@ -13,18 +13,20 @@ import { jsx } from 'react/jsx-runtime';
 import { SEMANTIC_ROUTE } from '../data/constants.js';
 import { AppleDocsSemanticPage } from '../views/settings/AppleDocsSemanticPage.js';
 import { AppleDocsSidePane } from '../views/panes/AppleDocsSidePane.js';
-import { AppleDocsCompilerPane } from '../views/panes/AppleDocsCompilerPane.js';
 import { AppleDocsStatusChip } from '../views/status/AppleDocsStatusChip.js';
 import { InlineAppleDocCard } from '../components/InlineAppleDocCard.js';
 import {
+	clearSidePaneTabListeners,
 	safeNavigate,
 	safeOpenPane,
 	sendDemoCommandInChat,
+	setSidePaneTab,
 } from '../services/host-bridge.js';
 import { clearSemanticConfigListeners } from '../services/semantic-config-service.js';
 
 function runDisposers(disposers) {
 	clearSemanticConfigListeners();
+	clearSidePaneTabListeners();
 	for (const dispose of disposers) {
 		try {
 			if (typeof dispose === 'function') dispose();
@@ -125,20 +127,6 @@ export function buildContributions(ctx) {
 			render: () => jsx(AppleDocsSidePane, { ctx }),
 		},
 		{
-			// Second pane stacks as a tab in the same right column (no separate
-			// `dock` edge split) and keeps Close as a dismiss instead of
-			// disabling the entire plugin.
-			id: 'compiler-pane',
-			area: PANES_AREA,
-			title: 'Apple Docs: Xcode Errors',
-			data: {
-				placement: 'right',
-				width: '380px',
-				collapsible: true,
-			},
-			render: () => jsx(AppleDocsCompilerPane, { ctx }),
-		},
-		{
 			id: 'inline-directive',
 			area: TRANSCRIPT_DIRECTIVE_AREA,
 			data: {
@@ -177,6 +165,7 @@ export function buildContributions(ctx) {
 					'pane',
 				],
 				run: () => {
+					setSidePaneTab('docs');
 					safeOpenPane('inspector-pane');
 				},
 			},
@@ -217,7 +206,8 @@ export function buildContributions(ctx) {
 					'compiler',
 				],
 				run: () => {
-					safeOpenPane('compiler-pane');
+					setSidePaneTab('errors');
+					safeOpenPane('inspector-pane');
 				},
 			},
 		},

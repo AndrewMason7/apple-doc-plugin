@@ -269,7 +269,7 @@ test('desktop/plugin.js registers valid HermesPlugin contributions and scoped pa
 
 	const dispose = plugin.register(mockCtx);
 	assert.equal(typeof dispose, 'function');
-	assert.equal(registered.length, 9);
+	assert.equal(registered.length, 8);
 	assert.ok(
 		i18nBundles && i18nBundles.en && i18nBundles.ar,
 		'Plugin must register en and ar i18n bundles',
@@ -278,8 +278,15 @@ test('desktop/plugin.js registers valid HermesPlugin contributions and scoped pa
 	const panes = registered.filter((c) => c.area === 'panes');
 	assert.equal(
 		panes.length,
-		2,
-		'Plugin must register 2 panes so closing one does not disable the plugin',
+		1,
+		'Plugin must register exactly 1 unified right dock pane',
+	);
+	assert.equal(panes[0].id, 'inspector-pane');
+
+	assert.equal(
+		registered.find((c) => c.id === 'compiler-pane'),
+		undefined,
+		'Separate compiler-pane must be consolidated into inspector-pane',
 	);
 
 	assert.equal(
@@ -299,25 +306,33 @@ test('desktop/plugin.js registers valid HermesPlugin contributions and scoped pa
 	assert.deepEqual(revealedPanes, ['apple-doc-plugin:inspector-pane']);
 
 	// Render the Side Pane component directly to verify no runtime throws
-
 	const inspectorPane = registered.find((c) => c.id === 'inspector-pane');
 	const inspectorEl = inspectorPane.render();
 	assert.ok(inspectorEl && typeof inspectorEl.type === 'function');
 	const inspectorTree = inspectorEl.type(inspectorEl.props);
 	assert.ok(inspectorTree);
-	// Side pane must be single-purpose Quick Lookup (no SegmentedControl multi-tab switcher)
 	const inspectorText = JSON.stringify(inspectorTree);
 	assert.equal(inspectorText.includes('Rosetta'), false);
+	assert.equal(
+		inspectorText.includes('Xcode Errors'),
+		true,
+		'Unified side pane must expose Xcode Errors tab inside the single dock pane',
+	);
 	assert.equal(
 		inspectorText.includes('NavigationSplitView'),
 		false,
 		'Side pane must not auto-search NavigationSplitView when query is empty',
 	);
 
-	// Render compiler-pane, statusbar-chip, and inline-directive (including malformed non-string attrs)
-	const compilerPane = registered.find((c) => c.id === 'compiler-pane');
-	const compilerEl = compilerPane.render();
-	assert.ok(compilerEl.type(compilerEl.props));
+	// Palette compiler shortcut must switch to Xcode Errors tab and open inspector-pane
+	const compilerPalette = registered.find((c) => c.id === 'palette-compiler');
+	compilerPalette.data.run();
+	assert.equal(
+		revealedPanes[revealedPanes.length - 1],
+		'apple-doc-plugin:inspector-pane',
+	);
+	const errorsTabTree = inspectorEl.type(inspectorEl.props);
+	assert.ok(errorsTabTree);
 
 	const statusChip = registered.find((c) => c.id === 'statusbar-chip');
 	const statusEl = statusChip.render();
@@ -328,6 +343,8 @@ test('desktop/plugin.js registers valid HermesPlugin contributions and scoped pa
 		attrs: { title: 'Button', platforms: ['iOS', 'macOS'], path: 123 },
 	});
 	assert.ok(inlineEl.type(inlineEl.props));
+
+	dispose();
 
 	delete globalThis.__APPLE_DOC_TEST_STUBS__;
 	delete globalThis.__SDK_EXPORTS__;

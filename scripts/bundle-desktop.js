@@ -45,11 +45,11 @@ const MODULE_ORDER = [
 ];
 
 const HEADER = `/**
- * Apple Developer Documentation Studio — Hermes Desktop Plugin (\`desktop/plugin.js\`).
+ * Apple Developer Documentation — Hermes Desktop Plugin (\`desktop/plugin.js\`).
  *
  * Surfaces contributed strictly via \`@hermes/plugin-sdk\`:
- *  1. Dockable Right Panes (\`PANES_AREA\`: Apple Docs Lookup + Xcode Compiler Hook beside chat)
- *  2. Semantic Search & Embeddings Settings (\`SETTINGS_PLUGINS_AREA\` via \`ctx.registerSettingsPage\` + \`/apple-docs/semantic\`)
+ *  1. Unified Dockable Right Pane (\`PANES_AREA\`: Apple Docs Lookup + Xcode Errors tabs beside chat)
+ *  2. Semantic Search & Embeddings Settings (\`SETTINGS_PLUGINS_AREA\` via \`ctx.registerSettingsPage\`)
  *     - In-process local GGUF / Apple Silicon Metal GPU acceleration
  *     - Hermes profile secret guidance (Catalog Rule 11 compliant)
  *     - MRL vector dimension selector & hybrid fusion (RRF) tuning
@@ -75,8 +75,6 @@ import {
 	Input,
 	PALETTE_AREA,
 	PANES_AREA,
-	ROUTES_AREA,
-	RowButton,
 	ScrollArea,
 	SearchField,
 	SegmentedControl,
@@ -85,15 +83,10 @@ import {
 	SelectItem,
 	SelectTrigger,
 	SelectValue,
-	Separator,
 	SETTINGS_PLUGINS_AREA,
-	SIDEBAR_NAV_AREA,
 	STATUSBAR_AREAS,
 	StatusDot,
 	Switch,
-	Tabs,
-	TabsList,
-	TabsTrigger,
 	Textarea,
 	Tip,
 	TRANSCRIPT_DIRECTIVE_AREA,
