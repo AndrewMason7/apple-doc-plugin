@@ -47,16 +47,16 @@ description: Use this skill when developing for Apple platforms (iOS, macOS, wat
 
 ## Tools & Hermes Surfaces
 
-| Tool / Surface | Purpose | Key Arguments / Usage |
-| :--- | :--- | :--- |
-| `semantic_search` | **[PRIMARY]** Natural language intent, React/Web/Android idiom RRF, and hybrid 768-d vector + FTS5 recall | `query` (required), `framework`, `symbolType`, `platform`, `maxResults` |
-| `search_symbols` | **(Secondary)** Fast local FTS5 BM25 + wildcard globbing (`Grid*`, `*Style`, `Grid?tem`) | `query` (required), `framework`, `symbolType`, `platform`, `maxResults` |
-| `get_documentation` | Exact Swift declaration, parameters, return types, availability; local SQLite first, Apple DocC CDN fallback | `path` (required), `framework`, `concise` |
-| `discover_technologies` | List all 49 indexed Apple frameworks with live symbol counts | `query`, `page`, `pageSize` |
-| `get_version` / `index_info` | Runtime corpus provenance, symbol/vector counts, and active search mode | None |
-| `@apple:<Symbol>` *(Hermes)* | Inline context reference that injects verified DocC directly into a prompt | `@apple:NavigationSplitView`, `@apple:SwiftUI/GlassEffectContainer` |
-| `/apple-docs` *(Hermes)* | Slash & CLI commands for search, diagnostics, demo, and 768-d vector hydration | `/apple-docs vectors`, `/apple-docs idiom <q>`, `hermes apple-docs vectors` |
-| Compiler Hook *(Hermes)* | `transform_terminal_output` automatically appends verified Swift 6 replacements when `swift build` / `swiftc` / `xcodebuild` fails | Automatic (toggle via `compiler_grounding` plugin setting) |
+| Tool / Surface               | Purpose                                                                                                                            | Key Arguments / Usage                                                       |
+| :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------- |
+| `semantic_search`            | **[PRIMARY]** Natural language intent, React/Web/Android idiom RRF, and hybrid 768-d vector + FTS5 recall                          | `query` (required), `framework`, `symbolType`, `platform`, `maxResults`     |
+| `search_symbols`             | **(Secondary)** Fast local FTS5 BM25 + wildcard globbing (`Grid*`, `*Style`, `Grid?tem`)                                           | `query` (required), `framework`, `symbolType`, `platform`, `maxResults`     |
+| `get_documentation`          | Exact Swift declaration, parameters, return types, availability; local SQLite first, Apple DocC CDN fallback                       | `path` (required), `framework`, `concise`                                   |
+| `discover_technologies`      | List all 49 indexed Apple frameworks with live symbol counts                                                                       | `query`, `page`, `pageSize`                                                 |
+| `get_version` / `index_info` | Runtime corpus provenance, symbol/vector counts, and active search mode                                                            | None                                                                        |
+| `@apple:<Symbol>` _(Hermes)_ | Inline context reference that injects verified DocC directly into a prompt                                                         | `@apple:NavigationSplitView`, `@apple:SwiftUI/GlassEffectContainer`         |
+| `/apple-docs` _(Hermes)_     | Slash & CLI commands for search, diagnostics, demo, and 768-d vector hydration                                                     | `/apple-docs vectors`, `/apple-docs idiom <q>`, `hermes apple-docs vectors` |
+| Compiler Hook _(Hermes)_     | `transform_terminal_output` automatically appends verified Swift 6 replacements when `swift build` / `swiftc` / `xcodebuild` fails | Automatic (toggle via `compiler_grounding` plugin setting)                  |
 
 > [!TIP]
 > **Optional 768-d Semantic Vectors**: Offline FTS5 + Idiom RRF works immediately with zero keys. In Hermes, run `/apple-docs vectors` (or `hermes apple-docs vectors`, or click **Download 768-d Vectors** in Hermes Desktop Settings) and ensure `GEMINI_API_KEY` or `GOOGLE_API_KEY` is set in your Hermes profile secrets to activate `hybrid-768d-rrf`.
@@ -73,11 +73,11 @@ description: Use this skill when developing for Apple platforms (iOS, macOS, wat
 
 ## Common Developer Pitfalls
 
-| Pitfall | Problem | Modern Solution |
-| :--- | :--- | :--- |
-| **`NavigationView`** | Broken multi-column layout and navigation desync on iPad/Mac | `NavigationStack` / `NavigationSplitView` + `.navigationDestination(for:)` |
-| **`ObservableObject` on iOS 17+** | Re-renders views whenever *any* `@Published` property changes | `@Observable` + `@Bindable` (`Observation`) for property-level tracking |
-| **Missing `@MainActor` on ViewModels** | Swift 6 data-race errors and UI thread crashes | Isolate view models to `@MainActor` (or Swift 6.2 default MainActor isolation) |
-| **Custom blur hacks on iOS 26+** | Breaks adaptive Liquid Glass tinting, morphing, and contrast | `.glassEffect(_:in:)`, `GlassEffectContainer`, `.buttonStyle(.glass)` |
-| **Manual JSON parsing of LLM output** | Fragile decoding errors and schema drift | `FoundationModels` `@Generable` + `@Guide` + `LanguageModelSession` |
-| **Hallucinating argument labels** | Swift compiler errors from outdated training memory | Verify exact signatures via `semantic_search` → `get_documentation(concise: true)` |
+| Pitfall                                | Problem                                                       | Modern Solution                                                                    |
+| :------------------------------------- | :------------------------------------------------------------ | :--------------------------------------------------------------------------------- |
+| **`NavigationView`**                   | Broken multi-column layout and navigation desync on iPad/Mac  | `NavigationStack` / `NavigationSplitView` + `.navigationDestination(for:)`         |
+| **`ObservableObject` on iOS 17+**      | Re-renders views whenever _any_ `@Published` property changes | `@Observable` + `@Bindable` (`Observation`) for property-level tracking            |
+| **Missing `@MainActor` on ViewModels** | Swift 6 data-race errors and UI thread crashes                | Isolate view models to `@MainActor` (or Swift 6.2 default MainActor isolation)     |
+| **Custom blur hacks on iOS 26+**       | Breaks adaptive Liquid Glass tinting, morphing, and contrast  | `.glassEffect(_:in:)`, `GlassEffectContainer`, `.buttonStyle(.glass)`              |
+| **Manual JSON parsing of LLM output**  | Fragile decoding errors and schema drift                      | `FoundationModels` `@Generable` + `@Guide` + `LanguageModelSession`                |
+| **Hallucinating argument labels**      | Swift compiler errors from outdated training memory           | Verify exact signatures via `semantic_search` → `get_documentation(concise: true)` |
