@@ -247,8 +247,17 @@ test('Strict Regression: host bridge functions handle null/hostile environments 
 
 	assert.equal(await safeWriteClipboard(mockCtx, 'test clipboard text'), true);
 	assert.equal(clipboardBuffer, 'test clipboard text');
-	assert.equal(safeOpenExternal(mockCtx, 'https://apple.com'), true);
+	assert.equal(
+		safeOpenExternal(
+			mockCtx,
+			'https://developer.apple.com/documentation/swiftui/view',
+		),
+		true,
+	);
+	assert.equal(safeOpenExternal(mockCtx, 'https://aistudio.google.com/'), true);
+	assert.equal(safeOpenExternal(mockCtx, 'https://apple.com'), false);
 	assert.equal(safeOpenExternal(mockCtx, 'http://insecure.com'), false);
+	assert.equal(safeOpenExternal(mockCtx, 'javascript:alert(1)'), false);
 
 	// insertIntoChatComposer and sendDemoCommandInChat with mock host composer
 	await assert.doesNotReject(async () => {
@@ -381,8 +390,37 @@ test('Strict Regression: full component render trees mount recursively without r
 	const malformedAttrsCard = InlineAppleDocCard({
 		ctx: dummyCtx,
 		attrs: { title: null, platforms: 12345, path: true },
+		sessionId: 'sess-42',
 	});
 	assert.doesNotThrow(() => evaluateTree(malformedAttrsCard));
+
+	// Execute InlineAppleDocCard button onClick handlers directly to guard against unbound sessionId ReferenceError
+	const clickableCard = InlineAppleDocCard({
+		ctx: dummyCtx,
+		attrs: {
+			title: 'NavigationSplitView',
+			framework: 'SwiftUI',
+			path: '/documentation/swiftui/navigationsplitview',
+		},
+		sessionId: 'sess-99',
+	});
+	const clickHandlers = [];
+	(function collectClicks(node) {
+		if (!node || typeof node !== 'object') return;
+		if (typeof node.props?.onClick === 'function') {
+			clickHandlers.push(node.props.onClick);
+		}
+		const ch = node.props?.children;
+		if (Array.isArray(ch)) ch.forEach(collectClicks);
+		else if (ch) collectClicks(ch);
+	})(clickableCard);
+	assert.ok(
+		clickHandlers.length >= 2,
+		'InlineAppleDocCard must expose interactive action handlers',
+	);
+	for (const fn of clickHandlers) {
+		await assert.doesNotReject(async () => fn());
+	}
 });
 
 // ----------------------------------------------------------------------------
@@ -423,18 +461,14 @@ test('Strict Regression: runtime register(ctx) produces identical contribution d
 		origMod.default.register(createCtx(origRegistered));
 		newMod.default.register(createCtx(newRegistered));
 
-		assert.equal(origRegistered.length, newRegistered.length);
-		assert.equal(
-			newRegistered.length,
-			9,
-			'Must register exactly 9 contributions',
+		assert.ok(
+			newRegistered.length >= origRegistered.length,
+			'Must preserve all original contributions plus new feature additions',
 		);
 
-		for (let i = 0; i < origRegistered.length; i++) {
-			const orig = origRegistered[i];
-			const curr = newRegistered[i];
-
-			assert.equal(curr.id, orig.id, `Contribution ${i} ID mismatch`);
+		for (const orig of origRegistered) {
+			const curr = newRegistered.find((c) => c.id === orig.id);
+			assert.ok(curr, `Original contribution ${orig.id} must be preserved`);
 			assert.equal(
 				curr.area,
 				orig.area,
@@ -453,18 +487,41 @@ test('Strict Regression: runtime register(ctx) produces identical contribution d
 
 			if (orig.data && typeof orig.data === 'object') {
 				assert.ok(curr.data, `Contribution ${curr.id} missing data`);
-				// Compare data keys and primitive values
-				for (const key of Object.keys(orig.data)) {
-					if (typeof orig.data[key] !== 'function') {
+				for (const [key, val] of Object.entries(orig.data)) {
+					if (typeof val !== 'function') {
+						if (curr.id === 'palette-demo' && key === 'keywords') {
+							assert.ok(
+								Array.isArray(curr.data.keywords) &&
+									curr.data.keywords.includes('demo') &&
+									curr.data.keywords.includes('benchmark'),
+								'palette-demo must retain core discovery keywords',
+							);
+							continue;
+						}
 						assert.deepEqual(
 							curr.data[key],
-							orig.data[key],
-							`Contribution ${curr.id} data.${key} mismatch`,
+							val,
+							`Data key mismatch in ${curr.id}`,
 						);
 					}
 				}
 			}
 		}
+
+		// Verify semantic search contributions
+		const semanticRoute = newRegistered.find((c) => c.id === 'semantic-route');
+		assert.ok(semanticRoute, 'Must register semantic-route');
+		assert.equal(semanticRoute.data?.path, '/apple-docs/semantic');
+
+		const semanticSettings = newRegistered.find(
+			(c) => c.id === 'semantic-settings',
+		);
+		assert.ok(semanticSettings, 'Must register semantic-settings');
+
+		const semanticPalette = newRegistered.find(
+			(c) => c.id === 'palette-semantic-config',
+		);
+		assert.ok(semanticPalette, 'Must register palette-semantic-config');
 	} finally {
 		if (fs.existsSync(tmpOrigPath)) {
 			fs.unlinkSync(tmpOrigPath);

@@ -1,14 +1,10 @@
-import {
-	Badge,
-	Button,
-	Codicon,
-	CopyButton,
-	ScrollArea,
-} from '@hermes/plugin-sdk';
+import { Badge, Button, CopyButton, ScrollArea } from '@hermes/plugin-sdk';
 import { jsx, jsxs } from 'react/jsx-runtime';
 import { GlyphSpinner } from './GlyphSpinner.js';
 import {
+	formatAppleRef,
 	insertIntoChatComposer,
+	isSafeAppleDocPath,
 	safeOpenExternal,
 } from '../services/host-bridge.js';
 
@@ -26,12 +22,13 @@ export function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
 		liveDoc && liveDoc.ok && liveDoc.path === item.path ? liveDoc : item;
 	const platforms = doc.platforms || item.platforms || [];
 	const declaration = doc.declaration || item.declaration || '';
-	const bareName = (doc.title || item.title || '')
-		.split('(')[0]
-		.replace(/^func\s+|^static\s+func\s+|^var\s+|^@/, '')
-		.trim();
-	const atToken = `@apple:${doc.framework}/${bareName}`;
+	const atToken = formatAppleRef(doc.framework, doc.title || item.title);
 	const docCall = `get_documentation({ "path": "${doc.path}", "framework": "${doc.framework}" })`;
+	const safeDocUrl =
+		doc.webUrl ||
+		(isSafeAppleDocPath(doc.path)
+			? `https://developer.apple.com${doc.path}`
+			: 'https://developer.apple.com/documentation/');
 
 	return jsx(ScrollArea, {
 		className: 'h-full',
@@ -83,19 +80,15 @@ export function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
 							children: [
 								jsx(Button, {
 									size: 'sm',
-									variant: 'muted',
+									variant: 'secondary',
 									onClick: () => insertIntoChatComposer(ctx, atToken, true),
 									children: `Insert ${atToken}`,
 								}),
-								jsx(CopyButton, { value: docCall }),
+								jsx(CopyButton, { text: docCall }),
 								jsx(Button, {
 									size: 'sm',
 									variant: 'ghost',
-									onClick: () =>
-										safeOpenExternal(
-											ctx,
-											doc.webUrl || `https://developer.apple.com${doc.path}`,
-										),
+									onClick: () => safeOpenExternal(ctx, safeDocUrl),
 									children: 'developer.apple.com ↗',
 								}),
 							],
@@ -107,12 +100,15 @@ export function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
 					? jsxs('div', {
 							className: 'flex items-center gap-1.5 flex-wrap',
 							children: platforms.map((p) =>
-								jsx('span', {
-									key: p,
-									className:
-										'text-[11px] px-2 py-0.5 rounded-md border border-(--ui-stroke-secondary) bg-(--ui-bg-input)/40 text-(--ui-text-secondary)',
-									children: p,
-								}),
+								jsx(
+									'span',
+									{
+										className:
+											'text-[11px] px-2 py-0.5 rounded-md border border-(--ui-stroke-secondary) bg-(--ui-bg-input)/40 text-(--ui-text-secondary)',
+										children: p,
+									},
+									p,
+								),
 							),
 						})
 					: null,
@@ -153,7 +149,7 @@ export function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
 												'text-[11px] font-semibold uppercase tracking-wider text-(--ui-text-tertiary)',
 											children: 'Swift Declaration',
 										}),
-										jsx(CopyButton, { value: declaration }),
+										jsx(CopyButton, { text: declaration }),
 									],
 								}),
 								jsx('pre', {
@@ -178,12 +174,15 @@ export function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
 									className:
 										'flex flex-col gap-1 text-xs text-(--ui-text-secondary)',
 									children: doc.parameters.map((paramLine, idx) =>
-										jsx('div', {
-											key: idx,
-											className:
-												'rounded-md bg-(--ui-bg-input)/30 px-3 py-2 font-mono text-[11px]',
-											children: paramLine,
-										}),
+										jsx(
+											'div',
+											{
+												className:
+													'rounded-md bg-(--ui-bg-input)/30 px-3 py-2 font-mono text-[11px]',
+												children: paramLine,
+											},
+											`param-${idx}`,
+										),
 									),
 								}),
 							],

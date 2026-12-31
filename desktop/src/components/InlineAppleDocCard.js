@@ -1,13 +1,21 @@
-import { Badge, Button, Codicon, CopyButton } from '@hermes/plugin-sdk';
+import { Badge, Button, Codicon } from '@hermes/plugin-sdk';
 import { jsx, jsxs } from 'react/jsx-runtime';
 import { STUDIO_ROUTE } from '../data/constants.js';
 import {
-	safeOpenExternal,
-	safeOpenPane,
+	formatAppleRef,
+	insertIntoChatComposer,
+	isSafeAppleDocPath,
+	safeHaptic,
 	safeNavigate,
+	safeOpenExternal,
 } from '../services/host-bridge.js';
 
-export function InlineAppleDocCard({ ctx, attrs }) {
+export function InlineAppleDocCard({
+	ctx,
+	attrs,
+	sessionId = null,
+	streaming = false,
+}) {
 	const safeAttrs = attrs && typeof attrs === 'object' ? attrs : {};
 	const rawTitle = safeAttrs.title ?? safeAttrs.symbol;
 	const title =
@@ -22,11 +30,16 @@ export function InlineAppleDocCard({ ctx, attrs }) {
 		typeof safeAttrs.kind === 'string' && safeAttrs.kind.trim()
 			? safeAttrs.kind.trim()
 			: 'symbol';
+	const safeFrameworkSlug =
+		framework.toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'swiftui';
 	const rawPath = safeAttrs.path;
-	const path =
+	const strippedPath =
 		typeof rawPath === 'string' && rawPath.trim()
 			? rawPath.trim().replace(/^doc:\/\/[^/]+/, '')
-			: `/documentation/${framework.toLowerCase()}`;
+			: '';
+	const path = isSafeAppleDocPath(strippedPath)
+		? strippedPath
+		: `/documentation/${safeFrameworkSlug}`;
 	const summary =
 		typeof safeAttrs.summary === 'string'
 			? safeAttrs.summary
@@ -41,15 +54,12 @@ export function InlineAppleDocCard({ ctx, attrs }) {
 					.map((p) => p.trim())
 					.filter(Boolean)
 			: [];
-	const webUrl = `https://developer.apple.com${path.startsWith('/') ? path : '/' + path}`;
-	const cleanRef = `@apple:${framework}/${title
-		.split('(')[0]
-		.replace(/^func\s+|^var\s+|^@/, '')
-		.trim()}`;
+	const webUrl = `https://developer.apple.com${path}`;
+	const cleanRef = formatAppleRef(framework, title);
 
 	return jsxs('div', {
 		className:
-			'my-2 rounded-xl border border-(--ui-stroke-secondary) bg-(--ui-surface-secondary)/50 px-4 py-3 flex flex-col gap-2',
+			'my-2 rounded-xl border border-(--ui-stroke-secondary) bg-(--ui-bg-secondary)/50 px-4 py-3 flex flex-col gap-2',
 		children: [
 			jsxs('div', {
 				className: 'flex items-center justify-between gap-2 flex-wrap',
@@ -80,6 +90,7 @@ export function InlineAppleDocCard({ ctx, attrs }) {
 							jsx(Button, {
 								size: 'sm',
 								variant: 'ghost',
+								disabled: Boolean(streaming),
 								onClick: () =>
 									insertIntoChatComposer(ctx, cleanRef, false, sessionId),
 								children: 'Cite @apple:',
@@ -113,12 +124,15 @@ export function InlineAppleDocCard({ ctx, attrs }) {
 				? jsxs('div', {
 						className: 'flex items-center gap-1.5 flex-wrap pt-0.5',
 						children: platforms.slice(0, 6).map((p) =>
-							jsx('span', {
-								key: p,
-								className:
-									'text-[10px] px-1.5 py-0.5 rounded border border-(--ui-stroke-secondary) text-(--ui-text-tertiary)',
-								children: p,
-							}),
+							jsx(
+								'span',
+								{
+									className:
+										'text-[10px] px-1.5 py-0.5 rounded border border-(--ui-stroke-secondary) text-(--ui-text-tertiary)',
+									children: p,
+								},
+								p,
+							),
 						),
 					})
 				: null,

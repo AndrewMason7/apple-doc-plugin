@@ -25,7 +25,7 @@ export function AppleDocsStatusChip({ ctx }) {
 	const t = usePluginI18n(PLUGIN_ID);
 	const statusQuery = useQuery({
 		queryKey: [PLUGIN_ID, 'status'],
-		queryFn: () => fetchPluginStatus(ctx),
+		queryFn: ({ signal } = {}) => fetchPluginStatus(ctx, { signal }),
 		staleTime: 30_000,
 	});
 	const stats = statusQuery.data?.stats || FALLBACK_STATS;
@@ -49,7 +49,7 @@ export function AppleDocsStatusChip({ ctx }) {
 				'inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] text-(--ui-text-tertiary) hover:text-(--ui-text-primary) hover:bg-(--chrome-action-hover) transition-colors cursor-pointer',
 			children: [
 				jsx(StatusDot, {
-					tone: apiLive ? 'success' : 'neutral',
+					tone: apiLive ? 'good' : 'muted',
 				}),
 				` ${compact} Docs`,
 			],

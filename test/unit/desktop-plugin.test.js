@@ -129,9 +129,11 @@ test('desktop/plugin.js registers valid HermesPlugin contributions and scoped pa
 			SelectTrigger: noop,
 			SelectValue: noop,
 			Separator: noop,
+			SETTINGS_PLUGINS_AREA: 'settings.plugins',
 			SIDEBAR_NAV_AREA: 'sidebar.nav',
 			STATUSBAR_AREAS: { left: 'statusBar.left', right: 'statusBar.right' },
 			StatusDot: noop,
+			Switch: noop,
 			Tabs: noop,
 			TabsList: noop,
 			TabsTrigger: noop,
@@ -210,9 +212,11 @@ test('desktop/plugin.js registers valid HermesPlugin contributions and scoped pa
 		SelectTrigger: () => null,
 		SelectValue: () => null,
 		Separator: () => null,
+		SETTINGS_PLUGINS_AREA: 'settings.plugins',
 		SIDEBAR_NAV_AREA: 'sidebar.nav',
 		STATUSBAR_AREAS: { left: 'statusBar.left', right: 'statusBar.right' },
 		StatusDot: () => null,
+		Switch: () => null,
 		Tabs: () => null,
 		TabsList: () => null,
 		TabsTrigger: () => null,
@@ -265,7 +269,7 @@ test('desktop/plugin.js registers valid HermesPlugin contributions and scoped pa
 
 	const dispose = plugin.register(mockCtx);
 	assert.equal(typeof dispose, 'function');
-	assert.equal(registered.length, 9);
+	assert.equal(registered.length, 12);
 	assert.ok(
 		i18nBundles && i18nBundles.en && i18nBundles.ar,
 		'Plugin must register en and ar i18n bundles',

@@ -3,9 +3,7 @@ import {
 	Badge,
 	Button,
 	Codicon,
-	CopyButton,
 	EmptyState,
-	RowButton,
 	ScrollArea,
 	SearchField,
 	SegmentedControl,
@@ -14,30 +12,27 @@ import {
 	SelectItem,
 	SelectTrigger,
 	SelectValue,
-	StatusDot,
-	Tip,
-	usePluginI18n,
 	useQuery,
 } from '@hermes/plugin-sdk';
 import { jsx, jsxs } from 'react/jsx-runtime';
 import {
 	PLUGIN_ID,
+	SEMANTIC_ROUTE,
 	STUDIO_ROUTE,
 	TOP_FRAMEWORK_PILLS,
 } from '../../data/constants.js';
-import { FALLBACK_SYMBOLS } from '../../data/fallbacks.js';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue.js';
-import { GlyphSpinner } from '../../components/GlyphSpinner.js';
 import { SymbolInspectorDetail } from '../../components/SymbolInspectorDetail.js';
 import {
-	fetchPluginSearch,
 	fetchPluginDoc,
+	fetchPluginSearch,
+	localSearchFallback,
 } from '../../services/search-service.js';
 import {
+	formatAppleRef,
+	insertIntoChatComposer,
 	safeHaptic,
 	safeNavigate,
-	safeOpenExternal,
-	insertIntoChatComposer,
 } from '../../services/host-bridge.js';
 
 export function AppleDocsSidePane({ ctx }) {
@@ -52,12 +47,13 @@ export function AppleDocsSidePane({ ctx }) {
 
 	const searchQuery = useQuery({
 		queryKey: [PLUGIN_ID, 'search', targetQ, framework, searchMode, 15],
-		queryFn: () =>
+		queryFn: ({ signal } = {}) =>
 			fetchPluginSearch(ctx, {
 				q: targetQ,
 				framework,
 				mode: searchMode,
 				limit: 15,
+				signal,
 			}),
 		enabled: hasQuery,
 		staleTime: 15_000,
@@ -70,35 +66,38 @@ export function AppleDocsSidePane({ ctx }) {
 			selectedSymbol?.path || '',
 			selectedSymbol?.framework || '',
 		],
-		queryFn: () =>
+		queryFn: ({ signal } = {}) =>
 			fetchPluginDoc(ctx, {
 				path: selectedSymbol?.path,
 				framework: selectedSymbol?.framework,
+				signal,
 			}),
 		enabled: Boolean(selectedSymbol && selectedSymbol.path),
 		staleTime: 60_000,
 	});
 
-	const items = useMemo(
-		() =>
-			hasQuery
-				? Array.isArray(searchQuery.data?.data?.results)
-					? searchQuery.data.data.results
-					: localSearchFallback(targetQ, framework).results
-				: [],
-		[hasQuery, searchQuery.data, targetQ, framework],
-	);
 	const searching = searchQuery.isFetching;
+	const items = useMemo(() => {
+		if (!hasQuery) return [];
+		if (Array.isArray(searchQuery.data?.data?.results)) {
+			return searchQuery.data.data.results;
+		}
+		if (searchQuery.isError) {
+			return localSearchFallback(targetQ, framework).results;
+		}
+		return [];
+	}, [hasQuery, searchQuery.data, searchQuery.isError, targetQ, framework]);
+
 	const liveDoc = selectedSymbol ? docQuery.data || null : null;
 	const loadingDoc = docQuery.isFetching;
 
 	return jsxs('div', {
 		className:
-			'h-full w-full flex flex-col overflow-hidden bg-(--ui-surface-background) text-(--ui-text-primary)',
+			'h-full w-full flex flex-col overflow-hidden bg-(--ui-bg-primary) text-(--ui-text-primary)',
 		children: [
 			jsxs('div', {
 				className:
-					'px-3 py-2.5 border-b border-(--ui-stroke-secondary) flex items-center justify-between gap-2 shrink-0 bg-(--ui-surface-background)',
+					'px-3 py-2.5 border-b border-(--ui-stroke-secondary) flex items-center justify-between gap-2 shrink-0 bg-(--ui-bg-primary)',
 				children: [
 					jsxs('div', {
 						className: 'flex items-center gap-1.5 min-w-0',
@@ -113,12 +112,37 @@ export function AppleDocsSidePane({ ctx }) {
 							}),
 						],
 					}),
-					jsx(Button, {
-						size: 'xs',
-						variant: 'ghost',
-						title: 'Open in Full Studio Page',
-						onClick: () => safeNavigate(STUDIO_ROUTE),
-						children: 'Studio ↗',
+					jsxs('div', {
+						className: 'flex items-center gap-1 shrink-0',
+						children: [
+							jsx(Button, {
+								size: 'xs',
+								variant: 'ghost',
+								title: 'Configure Semantic Search',
+								onClick: () => {
+									safeHaptic('tap');
+									safeNavigate(SEMANTIC_ROUTE);
+								},
+								children: jsxs('span', {
+									style: {
+										display: 'flex',
+										alignItems: 'center',
+										gap: '3px',
+									},
+									children: [
+										jsx(Codicon, { name: 'gear', style: { fontSize: '11px' } }),
+										'Config',
+									],
+								}),
+							}),
+							jsx(Button, {
+								size: 'xs',
+								variant: 'ghost',
+								title: 'Open in Full Studio Page',
+								onClick: () => safeNavigate(STUDIO_ROUTE),
+								children: 'Studio ↗',
+							}),
+						],
 					}),
 				],
 			}),
@@ -129,7 +153,7 @@ export function AppleDocsSidePane({ ctx }) {
 						children: [
 							jsxs('div', {
 								className:
-									'px-2.5 py-1.5 border-b border-(--ui-stroke-secondary) flex items-center justify-between gap-2 shrink-0 bg-(--ui-surface-secondary)',
+									'px-2.5 py-1.5 border-b border-(--ui-stroke-secondary) flex items-center justify-between gap-2 shrink-0 bg-(--ui-bg-secondary)',
 								children: [
 									jsx(Button, {
 										size: 'xs',
@@ -213,42 +237,44 @@ export function AppleDocsSidePane({ ctx }) {
 									? jsxs('div', {
 											className: 'flex flex-col gap-2 pr-1',
 											children: items.map((it) => {
-												const bare = (it.title || '')
-													.split('(')[0]
-													.replace(/^func\s+|^var\s+|^@/, '')
-													.trim();
-												const refToken = `@apple:${it.framework}/${bare}`;
+												const refToken = formatAppleRef(it.framework, it.title);
 												return jsxs(
 													'div',
 													{
 														className:
 															'rounded-lg border border-(--ui-stroke-secondary) p-2.5 flex flex-col gap-1.5 hover:bg-(--ui-control-hover-background)/50 transition-colors',
 														children: [
-															jsxs('div', {
+															jsxs('button', {
+																type: 'button',
 																className:
-																	'flex items-center justify-between gap-1.5 cursor-pointer',
+																	'w-full text-left flex flex-col gap-1 cursor-pointer bg-transparent border-0 p-0',
 																onClick: () => setSelectedSymbol(it),
 																children: [
-																	jsx('span', {
+																	jsxs('div', {
 																		className:
-																			'font-mono text-[11px] font-semibold text-(--ui-text-primary) truncate',
-																		children: it.title,
+																			'flex items-center justify-between gap-1.5 w-full',
+																		children: [
+																			jsx('span', {
+																				className:
+																					'font-mono text-[11px] font-semibold text-(--ui-text-primary) truncate',
+																				children: it.title,
+																			}),
+																			jsx(Badge, {
+																				variant: 'muted',
+																				className: 'text-[9px] shrink-0',
+																				children: it.framework,
+																			}),
+																		],
 																	}),
-																	jsx(Badge, {
-																		variant: 'muted',
-																		className: 'text-[9px] shrink-0',
-																		children: it.framework,
-																	}),
+																	it.abstract
+																		? jsx('span', {
+																				className:
+																					'text-[11px] text-(--ui-text-tertiary) line-clamp-2',
+																				children: it.abstract,
+																			})
+																		: null,
 																],
 															}),
-															it.abstract
-																? jsx('p', {
-																		className:
-																			'text-[11px] text-(--ui-text-tertiary) line-clamp-2 cursor-pointer',
-																		onClick: () => setSelectedSymbol(it),
-																		children: it.abstract,
-																	})
-																: null,
 															jsxs('div', {
 																className:
 																	'flex items-center justify-between gap-1 pt-1 border-t border-(--ui-stroke-secondary)/40',
@@ -280,10 +306,14 @@ export function AppleDocsSidePane({ ctx }) {
 										})
 									: jsx(EmptyState, {
 											title: hasQuery
-												? 'No matching symbols'
+												? searching
+													? 'Searching Apple Docs…'
+													: 'No matching symbols'
 												: 'Search Apple Docs',
 											description: hasQuery
-												? 'Try a broader query or switch framework.'
+												? searching
+													? 'Querying the offline documentation index.'
+													: 'Try a broader query or switch framework.'
 												: 'Type a symbol name, wildcard (Grid*), or React idiom.',
 										}),
 							}),
@@ -292,6 +322,3 @@ export function AppleDocsSidePane({ ctx }) {
 		],
 	});
 }
-
-const AppleDocsQuickPane = AppleDocsSidePane;
-export { AppleDocsSidePane as AppleDocsQuickPane };

@@ -89,37 +89,50 @@ export function localSearchFallback(query, framework) {
 	};
 }
 
+function isAbortError(err, signal) {
+	return Boolean(signal?.aborted || err?.name === 'AbortError');
+}
+
 export function safeRest(ctx, endpoint, options) {
 	if (ctx && typeof ctx.rest === 'function') {
-		return ctx.rest(endpoint, options);
+		return options !== undefined
+			? ctx.rest(endpoint, options)
+			: ctx.rest(endpoint);
 	}
 	return Promise.reject(new Error('ctx.rest unavailable'));
 }
 
-export async function fetchPluginStatus(ctx) {
+export async function fetchPluginStatus(ctx, { signal } = {}) {
 	try {
-		const res = await safeRest(ctx, '/status');
+		const res = await safeRest(ctx, '/status', signal ? { signal } : undefined);
 		if (res && typeof res === 'object' && 'ok' in res) {
 			return { stats: res, apiLive: Boolean(res.ok) };
 		}
 		if (res && res.symbolCount) {
 			return { stats: res, apiLive: true };
 		}
-	} catch {}
+	} catch (err) {
+		if (isAbortError(err, signal)) throw err;
+	}
 	return { stats: FALLBACK_STATS, apiLive: false };
 }
 
-export async function fetchPluginIdioms(ctx) {
+export async function fetchPluginIdioms(ctx, { signal } = {}) {
 	try {
-		const res = await safeRest(ctx, '/idioms');
+		const res = await safeRest(ctx, '/idioms', signal ? { signal } : undefined);
 		if (res && Array.isArray(res.idioms) && res.idioms.length) {
 			return res.idioms;
 		}
-	} catch {}
+	} catch (err) {
+		if (isAbortError(err, signal)) throw err;
+	}
 	return FALLBACK_IDIOMS;
 }
 
-export async function fetchPluginSearch(ctx, { q, framework, mode, limit }) {
+export async function fetchPluginSearch(
+	ctx,
+	{ q, framework, mode, limit, signal },
+) {
 	const targetQ = (q || '').trim();
 	if (!targetQ && !framework) {
 		return {
@@ -135,34 +148,51 @@ export async function fetchPluginSearch(ctx, { q, framework, mode, limit }) {
 	params.set('limit', String(limit || 25));
 	if (framework) params.set('framework', framework);
 	try {
-		const res = await safeRest(ctx, `/search?${params.toString()}`);
+		const res = await safeRest(
+			ctx,
+			`/search?${params.toString()}`,
+			signal ? { signal } : undefined,
+		);
 		if (res && Array.isArray(res.results)) {
 			return { data: res, apiLive: true };
 		}
-	} catch {}
+	} catch (err) {
+		if (isAbortError(err, signal)) throw err;
+	}
 	return { data: localSearchFallback(targetQ, framework), apiLive: false };
 }
 
-export async function fetchPluginDoc(ctx, { path, framework }) {
-	if (!path) return null;
+export async function fetchPluginDoc(ctx, { path, framework, signal }) {
+	if (!path || !ctx || typeof ctx.rest !== 'function') return null;
 	const params = new URLSearchParams({ path, live: 'true' });
 	if (framework) params.set('framework', framework);
 	try {
-		const res = await safeRest(ctx, `/doc?${params.toString()}`);
+		const res = await safeRest(
+			ctx,
+			`/doc?${params.toString()}`,
+			signal ? { signal } : undefined,
+		);
 		if (res && res.ok) return res;
-	} catch {}
+	} catch (err) {
+		if (isAbortError(err, signal)) throw err;
+		throw err;
+	}
 	return null;
 }
 
-export async function runPluginDiagnose(ctx, textToAnalyze) {
+export async function runPluginDiagnose(ctx, textToAnalyze, { signal } = {}) {
 	try {
-		const res = await safeRest(ctx, '/diagnose', {
+		const options = {
 			method: 'POST',
 			body: { command: 'swift build', output: textToAnalyze, returncode: 1 },
-		});
+		};
+		if (signal) options.signal = signal;
+		const res = await safeRest(ctx, '/diagnose', options);
 		if (res && Array.isArray(res.findings)) {
 			return { result: res, apiLive: true };
 		}
-	} catch {}
+	} catch (err) {
+		if (isAbortError(err, signal)) throw err;
+	}
 	return { result: localDiagnoseFallback(textToAnalyze), apiLive: false };
 }

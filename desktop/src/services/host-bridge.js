@@ -50,11 +50,70 @@ export async function safeWriteClipboard(ctx, text) {
 	return false;
 }
 
+const ALLOWED_EXTERNAL_HOSTS = new Set([
+	'developer.apple.com',
+	'aistudio.google.com',
+]);
+
+export function isSafeAppleDocPath(rawPath) {
+	if (typeof rawPath !== 'string') return false;
+	const trimmed = rawPath.trim();
+	if (
+		!trimmed.startsWith('/documentation/') &&
+		!trimmed.startsWith('/tutorials/')
+	) {
+		return false;
+	}
+	if (
+		trimmed.includes('..') ||
+		trimmed.includes('?') ||
+		trimmed.includes('#') ||
+		trimmed.includes('\\') ||
+		/\s/.test(trimmed)
+	) {
+		return false;
+	}
+	return true;
+}
+
+export function extractBareSymbolName(rawTitle) {
+	return String(rawTitle || '')
+		.split('/')[0]
+		.split('(')[0]
+		.replace(/^(?:static\s+)?func\s+|^var\s+|^@/, '')
+		.trim();
+}
+
+export function formatAppleRef(framework, rawTitle) {
+	const fw = String(framework || 'SwiftUI').trim() || 'SwiftUI';
+	const bare = extractBareSymbolName(rawTitle);
+	return bare ? `@apple:${fw}/${bare}` : `@apple:${fw}`;
+}
+
 export function safeOpenExternal(ctx, url) {
 	try {
-		if (ctx?.os?.openExternal) {
-			return ctx.os.openExternal(url);
+		if (!ctx?.os?.openExternal || typeof url !== 'string') {
+			return false;
 		}
+		const parsed = new URL(url.trim());
+		if (parsed.protocol !== 'https:') {
+			return false;
+		}
+		const hostName = parsed.hostname.toLowerCase();
+		if (!ALLOWED_EXTERNAL_HOSTS.has(hostName)) {
+			return false;
+		}
+		if (hostName === 'developer.apple.com') {
+			const pathname = parsed.pathname || '/';
+			const allowedPath =
+				pathname === '/' ||
+				pathname.startsWith('/documentation/') ||
+				pathname.startsWith('/tutorials/');
+			if (!allowedPath) {
+				return false;
+			}
+		}
+		return Boolean(ctx.os.openExternal(parsed.toString()));
 	} catch {}
 	return false;
 }

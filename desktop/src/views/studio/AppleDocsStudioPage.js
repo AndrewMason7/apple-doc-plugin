@@ -4,7 +4,6 @@ import {
 	Badge,
 	Button,
 	Codicon,
-	CopyButton,
 	EmptyState,
 	RowButton,
 	ScrollArea,
@@ -20,42 +19,25 @@ import {
 	Tabs,
 	TabsList,
 	TabsTrigger,
-	Textarea,
-	Tip,
-	useMutation,
-	usePluginI18n,
 	useQuery,
 } from '@hermes/plugin-sdk';
-import {
-	PLUGIN_ID,
-	STUDIO_ROUTE,
-	TOP_FRAMEWORK_PILLS,
-} from '../../data/constants.js';
-import {
-	FALLBACK_STATS,
-	FALLBACK_SYMBOLS,
-	FALLBACK_IDIOMS,
-	COMPILER_PRESETS,
-} from '../../data/fallbacks.js';
+import { PLUGIN_ID, TOP_FRAMEWORK_PILLS } from '../../data/constants.js';
+import { FALLBACK_IDIOMS, FALLBACK_STATS } from '../../data/fallbacks.js';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue.js';
-import { GlyphSpinner } from '../../components/GlyphSpinner.js';
 import { SymbolInspectorDetail } from '../../components/SymbolInspectorDetail.js';
+import { SemanticConfigView } from '../../components/SemanticConfigView.js';
+import { CompactCompilerLab } from '../panes/AppleDocsCompilerPane.js';
 import {
-	fetchPluginStatus,
+	fetchPluginDoc,
 	fetchPluginIdioms,
 	fetchPluginSearch,
-	fetchPluginDoc,
-	runPluginDiagnose,
-	localDiagnoseFallback,
+	fetchPluginStatus,
+	localSearchFallback,
 } from '../../services/search-service.js';
 import {
 	safeHaptic,
 	safeNavigate,
-	safeOpenExternal,
 	safeOpenPane,
-	safeNotify,
-	insertIntoChatComposer,
-	sendDemoCommandInChat,
 } from '../../services/host-bridge.js';
 
 export function AppleDocsStudioPage({ ctx }) {
@@ -67,19 +49,18 @@ export function AppleDocsStudioPage({ ctx }) {
 	const [selectedSymbol, setSelectedSymbol] = useState(null);
 
 	const [ecoFilter, setEcoFilter] = useState('all');
-	const [compilerLog, setCompilerLog] = useState(COMPILER_PRESETS[0].log);
 
 	const debouncedQuery = useDebouncedValue(query, 160);
 	const hasQuery = Boolean(debouncedQuery.trim() || frameworkFilter);
 
 	const statusQuery = useQuery({
 		queryKey: [PLUGIN_ID, 'status'],
-		queryFn: () => fetchPluginStatus(ctx),
+		queryFn: ({ signal } = {}) => fetchPluginStatus(ctx, { signal }),
 		staleTime: 30_000,
 	});
 	const idiomsQuery = useQuery({
 		queryKey: [PLUGIN_ID, 'idioms'],
-		queryFn: () => fetchPluginIdioms(ctx),
+		queryFn: ({ signal } = {}) => fetchPluginIdioms(ctx, { signal }),
 		staleTime: 60_000,
 	});
 	const searchQuery = useQuery({
@@ -91,12 +72,13 @@ export function AppleDocsStudioPage({ ctx }) {
 			searchMode,
 			25,
 		],
-		queryFn: () =>
+		queryFn: ({ signal } = {}) =>
 			fetchPluginSearch(ctx, {
 				q: debouncedQuery,
 				framework: frameworkFilter,
 				mode: searchMode,
 				limit: 25,
+				signal,
 			}),
 		enabled: hasQuery,
 		staleTime: 15_000,
@@ -109,47 +91,44 @@ export function AppleDocsStudioPage({ ctx }) {
 			selectedSymbol?.path || '',
 			selectedSymbol?.framework || '',
 		],
-		queryFn: () =>
+		queryFn: ({ signal } = {}) =>
 			fetchPluginDoc(ctx, {
 				path: selectedSymbol?.path,
 				framework: selectedSymbol?.framework,
+				signal,
 			}),
 		enabled: Boolean(selectedSymbol && selectedSymbol.path),
 		staleTime: 60_000,
 	});
-	const diagnoseMutation = useMutation({
-		mutationFn: (textToAnalyze) => runPluginDiagnose(ctx, textToAnalyze),
-	});
 
 	const stats = statusQuery.data?.stats || FALLBACK_STATS;
 	const idioms = idiomsQuery.data || FALLBACK_IDIOMS;
-	const searchResult = useMemo(
-		() =>
-			hasQuery
-				? searchQuery.data?.data ||
-					localSearchFallback(debouncedQuery, frameworkFilter)
-				: { results: [], latencyMs: 0 },
-		[hasQuery, searchQuery.data, debouncedQuery, frameworkFilter],
-	);
 	const searching = searchQuery.isFetching;
+	const searchResult = useMemo(() => {
+		if (!hasQuery) return { results: [], latencyMs: 0 };
+		if (searchQuery.data?.data) {
+			return searchQuery.data.data;
+		}
+		if (searchQuery.isError) {
+			return localSearchFallback(debouncedQuery, frameworkFilter);
+		}
+		return { results: [], latencyMs: 0 };
+	}, [
+		hasQuery,
+		searchQuery.data,
+		searchQuery.isError,
+		debouncedQuery,
+		frameworkFilter,
+	]);
 	const liveDoc = docQuery.data || null;
 	const loadingDoc = docQuery.isFetching;
-	const apiLive = Boolean(
-		statusQuery.data?.apiLive ||
-		searchQuery.data?.apiLive ||
-		diagnoseMutation.data?.apiLive,
-	);
-	const diagResult = useMemo(
-		() =>
-			diagnoseMutation.data?.result ||
-			localDiagnoseFallback(COMPILER_PRESETS[0].log),
-		[diagnoseMutation.data],
-	);
-	const diagnosing = diagnoseMutation.isPending;
+	const apiLive = Boolean(statusQuery.data?.apiLive);
 
 	useEffect(() => {
+		if (searching) return;
 		const results = searchResult?.results || [];
 		if (results.length === 0) {
+			setSelectedSymbol(null);
 			return;
 		}
 		setSelectedSymbol((prev) => {
@@ -158,11 +137,7 @@ export function AppleDocsStudioPage({ ctx }) {
 			}
 			return results[0];
 		});
-	}, [searchResult]);
-
-	const runCompilerDiagnosis = (textToAnalyze) => {
-		diagnoseMutation.mutate(textToAnalyze);
-	};
+	}, [searchResult, searching]);
 
 	const filteredIdioms = useMemo(() => {
 		if (ecoFilter === 'all') return idioms;
@@ -199,7 +174,7 @@ export function AppleDocsStudioPage({ ctx }) {
 													'inline-flex items-center gap-1.5 text-[11px] text-(--ui-text-tertiary) shrink-0',
 												children: [
 													jsx(StatusDot, {
-														tone: apiLive ? 'success' : 'neutral',
+														tone: apiLive ? 'good' : 'muted',
 													}),
 													apiLive
 														? `${(stats.symbolCount || 95899).toLocaleString()} live`
@@ -218,7 +193,7 @@ export function AppleDocsStudioPage({ ctx }) {
 							jsx(Tabs, {
 								value: activeTab,
 								onValueChange: (val) => {
-									haptic('tap');
+									safeHaptic('tap');
 									setActiveTab(val);
 								},
 								children: jsxs(TabsList, {
@@ -239,6 +214,29 @@ export function AppleDocsStudioPage({ ctx }) {
 											value: 'frameworks',
 											children: 'Frameworks',
 										}),
+										jsx(TabsTrigger, {
+											value: 'semantic',
+											children: 'Semantic Config',
+										}),
+									],
+								}),
+							}),
+							jsx(Button, {
+								size: 'sm',
+								variant: activeTab === 'semantic' ? 'default' : 'secondary',
+								onClick: () => {
+									safeHaptic('tap');
+									setActiveTab('semantic');
+								},
+								children: jsxs('span', {
+									style: {
+										display: 'flex',
+										alignItems: 'center',
+										gap: '5px',
+									},
+									children: [
+										jsx(Codicon, { name: 'gear' }),
+										'Configure Semantic Search',
 									],
 								}),
 							}),
@@ -466,12 +464,12 @@ export function AppleDocsStudioPage({ ctx }) {
 										}),
 										jsx(SegmentedControl, {
 											value: ecoFilter,
-											onValueChange: setEcoFilter,
+											onChange: setEcoFilter,
 											options: [
-												{ value: 'all', label: 'All Ecosystems' },
-												{ value: 'react', label: 'React' },
-												{ value: 'web', label: 'Web / CSS' },
-												{ value: 'android', label: 'Android / Kotlin' },
+												{ id: 'all', label: 'All Ecosystems' },
+												{ id: 'react', label: 'React' },
+												{ id: 'web', label: 'Web / CSS' },
+												{ id: 'android', label: 'Android / Kotlin' },
 											],
 										}),
 									],
@@ -563,150 +561,18 @@ export function AppleDocsStudioPage({ ctx }) {
 			activeTab === 'compiler'
 				? jsx(ScrollArea, {
 						className: 'flex-1 min-h-0',
-						children: jsxs('div', {
-							className: 'p-6 flex flex-col gap-4',
-							children: [
-								jsxs('div', {
-									className:
-										'flex items-center justify-between gap-3 flex-wrap',
-									children: [
-										jsxs('div', {
-											children: [
-												jsx('h2', {
-													className:
-														'text-sm font-semibold text-(--ui-text-primary)',
-													children:
-														'Automatic Swift & Xcode Compiler Grounding Hook (`transform_terminal_output`)',
-												}),
-												jsx('p', {
-													className: 'text-xs text-(--ui-text-tertiary)',
-													children:
-														'Whenever Hermes runs a failing `swift build`, `swift test`, `swiftc`, or `xcodebuild` command, our lifecycle hook extracts deprecated/missing APIs and injects verified DocC replacements in <4ms.',
-												}),
-											],
-										}),
-										jsxs('div', {
-											className: 'flex items-center gap-1.5 flex-wrap',
-											children: COMPILER_PRESETS.map((preset) =>
-												jsx(
-													Button,
-													{
-														size: 'sm',
-														variant: 'ghost',
-														onClick: () => {
-															setCompilerLog(preset.log);
-															runCompilerDiagnosis(preset.log);
-														},
-														children: preset.label,
-													},
-													preset.id,
-												),
-											),
-										}),
-									],
-								}),
-								jsxs('div', {
-									className: 'flex flex-col gap-2',
-									children: [
-										jsx(Textarea, {
-											rows: 5,
-											value: compilerLog,
-											onChange: (e) => setCompilerLog(e.target.value),
-											className: 'font-mono text-xs',
-										}),
-										jsxs('div', {
-											className: 'flex items-center justify-between',
-											children: [
-												jsx('span', {
-													className:
-														'text-[11px] text-(--ui-text-tertiary) font-mono',
-													children: `Analyzed in ${diagResult.latencyMs ?? 1.8} ms · ${(diagResult.findings || []).length} DocC replacement(s) grounded`,
-												}),
-												jsx(Button, {
-													size: 'sm',
-													variant: 'muted',
-													onClick: () => runCompilerDiagnosis(compilerLog),
-													children: diagnosing
-														? 'Analyzing…'
-														: 'Ground Compiler Output',
-												}),
-											],
-										}),
-									],
-								}),
-								jsxs('div', {
-									className: 'flex flex-col gap-3',
-									children: (diagResult.findings || []).map((f) =>
-										jsxs(
-											'div',
-											{
-												className:
-													'rounded-xl border border-(--ui-stroke-secondary) bg-(--ui-bg-input)/30 p-4 flex flex-col gap-2',
-												children: [
-													jsxs('div', {
-														className:
-															'flex items-center justify-between gap-2 flex-wrap',
-														children: [
-															jsxs('div', {
-																className: 'flex items-center gap-2',
-																children: [
-																	jsx('span', {
-																		className:
-																			'font-mono text-xs line-through text-(--ui-text-tertiary)',
-																		children: f.symbol,
-																	}),
-																	jsx('span', {
-																		className:
-																			'text-xs text-(--ui-text-tertiary)',
-																		children: '→',
-																	}),
-																	jsx('span', {
-																		className:
-																			'font-mono text-xs font-semibold text-(--ui-accent)',
-																		children: f.replacement,
-																	}),
-																	jsx(Badge, {
-																		variant: 'muted',
-																		children: f.framework,
-																	}),
-																],
-															}),
-															jsx(Button, {
-																size: 'sm',
-																variant: 'ghost',
-																onClick: () => {
-																	setQuery(
-																		f.replacement
-																			.split('/')[0]
-																			.replace(/^@/, '')
-																			.split('(')[0]
-																			.trim(),
-																	);
-																	setFrameworkFilter(f.framework);
-																	setActiveTab('explorer');
-																},
-																children: `Inspect ${f.docPath}`,
-															}),
-														],
-													}),
-													jsx('p', {
-														className: 'text-xs text-(--ui-text-secondary)',
-														children: f.reason,
-													}),
-													f.fixSnippet
-														? jsx('pre', {
-																className:
-																	'rounded-lg border border-(--ui-stroke-secondary) bg-(--ui-bg-input)/50 p-2.5 text-[11px] font-mono text-(--ui-text-primary) overflow-x-auto',
-																children: f.fixSnippet,
-															})
-														: null,
-												],
-											},
-											f.symbol,
-										),
-									),
-								}),
-							],
+						children: jsx('div', {
+							className: 'p-6',
+							children: jsx(CompactCompilerLab, {
+								ctx,
+								rows: 5,
+								mode: 'studio',
+								onInspectFinding: ({ query: targetQ, framework }) => {
+									setQuery(targetQ);
+									setFrameworkFilter(framework || '');
+									setActiveTab('explorer');
+								},
+							}),
 						}),
 					})
 				: null,
@@ -822,6 +688,13 @@ export function AppleDocsStudioPage({ ctx }) {
 								}),
 							],
 						}),
+					})
+				: null,
+			activeTab === 'semantic'
+				? jsx(ScrollArea, {
+						className: 'flex-1 min-h-0',
+						style: { flex: 1, minHeight: 0 },
+						children: jsx(SemanticConfigView, { ctx, stats, apiLive }),
 					})
 				: null,
 		],

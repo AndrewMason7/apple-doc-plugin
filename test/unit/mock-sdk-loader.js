@@ -5,7 +5,7 @@ const loaderCode = `
 		'Badge', 'Button', 'Codicon', 'CopyButton', 'EmptyState', 'GlyphSpinner',
 		'Input', 'RowButton', 'ScrollArea', 'SearchField', 'SegmentedControl', 'Select',
 		'SelectContent', 'SelectItem', 'SelectTrigger', 'SelectValue', 'Separator',
-		'StatusDot', 'Tabs', 'TabsList', 'TabsTrigger', 'Textarea', 'Tip'
+		'StatusDot', 'Switch', 'Tabs', 'TabsList', 'TabsTrigger', 'Textarea', 'Tip'
 	];
 
 	export async function load(url, context, nextLoad) {
@@ -16,6 +16,7 @@ const loaderCode = `
 				export const PALETTE_AREA = 'palette';
 				export const PANES_AREA = 'panes';
 				export const ROUTES_AREA = 'routes';
+				export const SETTINGS_PLUGINS_AREA = 'settings.plugins';
 				export const SIDEBAR_NAV_AREA = 'sidebar.nav';
 				export const STATUSBAR_AREAS = { left: 'statusBar.left', right: 'statusBar.right' };
 				export const TRANSCRIPT_DIRECTIVE_AREA = 'transcript.directive';

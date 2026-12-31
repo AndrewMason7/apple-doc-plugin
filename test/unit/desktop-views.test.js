@@ -5,7 +5,7 @@ import './mock-sdk-loader.js';
 test('views, panes, and statusbar chip export valid React components and helpers', async () => {
 	const { AppleDocsStudioPage } =
 		await import('../../desktop/src/views/studio/AppleDocsStudioPage.js');
-	const { AppleDocsSidePane, AppleDocsQuickPane } =
+	const { AppleDocsSidePane } =
 		await import('../../desktop/src/views/panes/AppleDocsSidePane.js');
 	const { AppleDocsCompilerPane } =
 		await import('../../desktop/src/views/panes/AppleDocsCompilerPane.js');
@@ -14,7 +14,6 @@ test('views, panes, and statusbar chip export valid React components and helpers
 
 	assert.equal(typeof AppleDocsStudioPage, 'function');
 	assert.equal(typeof AppleDocsSidePane, 'function');
-	assert.equal(typeof AppleDocsQuickPane, 'function');
 	assert.equal(typeof AppleDocsCompilerPane, 'function');
 	assert.equal(typeof AppleDocsStatusChip, 'function');
 

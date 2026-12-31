@@ -6,13 +6,15 @@ import {
 	PALETTE_AREA,
 	PANES_AREA,
 	ROUTES_AREA,
+	SETTINGS_PLUGINS_AREA,
 	SIDEBAR_NAV_AREA,
 	STATUSBAR_AREAS,
 	TRANSCRIPT_DIRECTIVE_AREA,
 } from '@hermes/plugin-sdk';
 import { jsx } from 'react/jsx-runtime';
-import { STUDIO_ROUTE } from '../data/constants.js';
+import { SEMANTIC_ROUTE, STUDIO_ROUTE } from '../data/constants.js';
 import { AppleDocsStudioPage } from '../views/studio/AppleDocsStudioPage.js';
+import { AppleDocsSemanticPage } from '../views/settings/AppleDocsSemanticPage.js';
 import { AppleDocsSidePane } from '../views/panes/AppleDocsSidePane.js';
 import { AppleDocsCompilerPane } from '../views/panes/AppleDocsCompilerPane.js';
 import { AppleDocsStatusChip } from '../views/status/AppleDocsStatusChip.js';
@@ -23,41 +25,107 @@ import {
 	sendDemoCommandInChat,
 } from '../services/host-bridge.js';
 
-export function registerContributions(ctx, entries) {
-	if (typeof ctx?.registerMany === 'function') {
-		return ctx.registerMany(entries);
-	}
-	if (typeof ctx?.register === 'function') {
-		const disposers = [];
-		for (const entry of entries) {
-			try {
-				const dispose = ctx.register(entry);
-				if (typeof dispose === 'function') disposers.push(dispose);
-			} catch (err) {
-				console.warn(
-					`[apple-doc-plugin] failed to register contribution ${entry.id}:`,
-					err,
-				);
-			}
+function runDisposers(disposers) {
+	for (const dispose of disposers) {
+		try {
+			if (typeof dispose === 'function') dispose();
+		} catch (err) {
+			console.warn('[apple-doc-plugin] failed to dispose contribution:', err);
 		}
-		return () => {
-			for (const dispose of disposers) dispose();
-		};
 	}
-	return undefined;
+}
+
+export function registerContributions(ctx, entries) {
+	const disposers = [];
+	const hasSettingsPageApi = typeof ctx?.registerSettingsPage === 'function';
+
+	if (hasSettingsPageApi) {
+		try {
+			const disposeSettings = ctx.registerSettingsPage({
+				id: 'semantic-search',
+				title: 'Apple Docs: Semantic Search',
+				icon: 'sparkle',
+				order: 10,
+				render: () => jsx(AppleDocsSemanticPage, { ctx, inSettings: true }),
+			});
+			if (typeof disposeSettings === 'function') {
+				disposers.push(disposeSettings);
+			}
+		} catch (err) {
+			console.warn('[apple-doc-plugin] failed to register settings page:', err);
+		}
+	}
+
+	const filteredEntries = hasSettingsPageApi
+		? entries.filter((entry) => entry.id !== 'semantic-settings')
+		: entries;
+
+	if (typeof ctx?.registerMany === 'function') {
+		try {
+			const disposeMany = ctx.registerMany(filteredEntries);
+			if (typeof disposeMany === 'function') {
+				disposers.push(disposeMany);
+			}
+		} catch (err) {
+			runDisposers(disposers);
+			throw err;
+		}
+		return () => runDisposers(disposers);
+	}
+
+	if (typeof ctx?.register === 'function') {
+		try {
+			for (const entry of filteredEntries) {
+				try {
+					const dispose = ctx.register(entry);
+					if (typeof dispose === 'function') disposers.push(dispose);
+				} catch (err) {
+					console.warn(
+						`[apple-doc-plugin] failed to register contribution ${entry.id}:`,
+						err,
+					);
+				}
+			}
+		} catch (err) {
+			runDisposers(disposers);
+			throw err;
+		}
+		return () => runDisposers(disposers);
+	}
+
+	return () => runDisposers(disposers);
 }
 
 export function buildContributions(ctx) {
 	const statusbarArea =
 		(STATUSBAR_AREAS && STATUSBAR_AREAS.right) || 'statusBar.right';
+	const settingsArea = SETTINGS_PLUGINS_AREA || 'settings.plugins';
+	const hasSettingsPageApi = typeof ctx?.registerSettingsPage === 'function';
 
-	return [
+	const entries = [
 		{
 			id: 'studio-route',
 			area: ROUTES_AREA,
 			data: { path: STUDIO_ROUTE },
 			render: () => jsx(AppleDocsStudioPage, { ctx }),
 		},
+		{
+			id: 'semantic-route',
+			area: ROUTES_AREA,
+			data: { path: SEMANTIC_ROUTE },
+			render: () => jsx(AppleDocsSemanticPage, { ctx }),
+		},
+		...(hasSettingsPageApi
+			? []
+			: [
+					{
+						id: 'semantic-settings',
+						area: settingsArea,
+						title: 'Apple Docs: Semantic Search',
+						data: { icon: 'sparkle' },
+						render: () => jsx(AppleDocsSemanticPage, { ctx, inSettings: true }),
+					},
+				]),
 		{
 			// Route-agnostic sidebar entry: `data.path` navigates to /apple-docs
 			// when clicked, without gating visibility to a single route.
@@ -146,6 +214,26 @@ export function buildContributions(ctx) {
 			},
 		},
 		{
+			id: 'palette-semantic-config',
+			area: PALETTE_AREA,
+			data: {
+				id: 'apple-docs.configure-semantic',
+				label: 'Apple Docs: Configure Semantic Search & Embeddings',
+				keywords: [
+					'apple',
+					'semantic',
+					'search',
+					'embeddings',
+					'gemini',
+					'gguf',
+					'vector',
+					'config',
+					'settings',
+				],
+				run: () => safeNavigate(SEMANTIC_ROUTE),
+			},
+		},
+		{
 			id: 'palette-compiler',
 			area: PALETTE_AREA,
 			data: {
@@ -173,9 +261,10 @@ export function buildContributions(ctx) {
 			data: {
 				id: 'apple-docs.run-demo',
 				label: 'Apple Docs: Load /apple-docs demo Showcase in Chat',
-				keywords: ['apple', 'demo', 'hackathon', 'benchmark', 'swiftui'],
+				keywords: ['apple', 'demo', 'showcase', 'benchmark', 'swiftui'],
 				run: () => sendDemoCommandInChat(ctx),
 			},
 		},
 	];
+	return entries;
 }
