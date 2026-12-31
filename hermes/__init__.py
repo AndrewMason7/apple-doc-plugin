@@ -1,9 +1,9 @@
 """
 Apple Developer Documentation Plugin for Hermes Agent (hermes_sdk).
 
-Modular plugin root assembling:
+Self-contained pure-Python Hermes plugin root assembling:
 1. `tools.py` — 6 native tools (`apple_docs` toolset): sub-5ms Python SQLite FTS5 +
-   Cross-Framework Idiom RRF over 95,899 Apple SDK symbols, with optional 768-d Node vector upgrade.
+   Cross-Framework Idiom RRF over 95,899 Apple SDK symbols.
 2. `hooks.py` — `terminal.transform_output` compiler diagnostic grounding hook for failed
    `swift build` / `swift test` / `swiftc` / `xcodebuild` commands.
 3. `commands.py` — `/apple-docs` slash command and `hermes apple-docs` CLI subcommands.
@@ -18,17 +18,11 @@ from pathlib import Path
 from hermes_sdk import Plugin
 from hermes_sdk.services import SetupContext
 
-from . import native_engine as _native_engine
 from .commands import commands_plugin
 from .context_refs import context_refs_plugin
-from .hermes_bridge import close_bridge
 from .hooks import hooks_plugin
+from .native_engine import close_native_engine
 from .tools import tools_plugin
-
-try:
-    from .native_engine import close_native_engine
-except ImportError:
-    close_native_engine = None  # type: ignore[assignment]
 
 _SYSTEM_PROMPT_GUIDANCE = (
     "Apple Developer Documentation (`apple-doc-plugin`): 95,899 offline symbols across 30 Apple frameworks. "
@@ -46,7 +40,7 @@ _DEFAULT_SKILL_DESCRIPTION = (
 
 
 def _read_skill_description() -> str:
-    skill_path = Path(__file__).resolve().parents[2] / "skills" / "apple-docs" / "SKILL.md"
+    skill_path = Path(__file__).resolve().parent / "skills" / "apple-docs" / "SKILL.md"
     if not skill_path.is_file():
         return _DEFAULT_SKILL_DESCRIPTION
     try:
@@ -81,18 +75,8 @@ plugin.skill(
 
 @plugin.setup
 def setup(ctx: SetupContext) -> None:
-    """Bind per-profile cleanup so unload/reload cleanly terminates any spawned Node MCP bridge and native engine."""
-    profile = getattr(ctx.services, "profile", "default") or "default"
-
-    def _cleanup() -> None:
-        try:
-            close_bridge(profile)
-        finally:
-            closer = close_native_engine or getattr(_native_engine, "close_native_engine", None)
-            if callable(closer):
-                closer()
-
-    ctx.on_cleanup(_cleanup)
+    """Register native engine cleanup for orderly plugin unload/reload."""
+    ctx.on_cleanup(close_native_engine)
 
 
 __all__ = ["plugin"]

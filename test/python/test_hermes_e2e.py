@@ -3,14 +3,14 @@ import unittest
 from hermes_sdk import ToolError
 from hermes_sdk.testing import FakeServices, TestHost
 
-from bridges.hermes import plugin
-from bridges.hermes.hermes_bridge import close_all_bridges
+from hermes import plugin
+from hermes.native_engine import close_native_engine
 
 
 class TestHermesE2E(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
-        close_all_bridges()
+        close_native_engine()
 
     def test_hermes_e2e_full_suite(self):
         with TestHost(plugin, services=FakeServices(), plugin_id="apple-doc-plugin") as host:

@@ -24,14 +24,14 @@ const REPO_ROOT = path.resolve(
 	'../..',
 );
 
-test('resolveSeedDbPath points to data/apple-docs.db while resolveDbPath points to data/apple-docs.runtime.db when writable', () => {
+test('resolveSeedDbPath points to hermes/data/apple-docs.db while resolveDbPath points to data/apple-docs.runtime.db when writable', () => {
 	const seed = resolveSeedDbPath({ env: {} });
 	const resolved = resolveDbPath({ env: {}, writableCheck: () => true });
 
 	assert.strictEqual(
 		seed,
-		path.join(REPO_ROOT, 'data', 'apple-docs.db'),
-		'seed must be data/apple-docs.db under the project root',
+		path.join(REPO_ROOT, 'hermes', 'data', 'apple-docs.db'),
+		'seed must be hermes/data/apple-docs.db under the project root',
 	);
 	assert.strictEqual(
 		resolved,
@@ -43,7 +43,10 @@ test('resolveSeedDbPath points to data/apple-docs.db while resolveDbPath points 
 		REPO_ROOT,
 		'the module must locate the project root itself',
 	);
-	assert.strictEqual(SEED_DB_RELATIVE_PATH, path.join('data', 'apple-docs.db'));
+	assert.strictEqual(
+		SEED_DB_RELATIVE_PATH,
+		path.join('hermes', 'data', 'apple-docs.db'),
+	);
 	assert.strictEqual(
 		DEFAULT_DB_RELATIVE_PATH,
 		path.join('data', 'apple-docs.runtime.db'),
@@ -119,8 +122,10 @@ test('ensureRuntimeDbSeeded copies seed DB, strips stale WAL sidecars, refreshes
 	const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'apple-docs-seed-'));
 	try {
 		const dataDir = path.join(tmpRoot, 'data');
+		const seedDir = path.join(tmpRoot, 'hermes', 'data');
 		fs.mkdirSync(dataDir, { recursive: true });
-		const seedPath = path.join(dataDir, 'apple-docs.db');
+		fs.mkdirSync(seedDir, { recursive: true });
+		const seedPath = path.join(seedDir, 'apple-docs.db');
 		const runtimePath = path.join(dataDir, 'apple-docs.runtime.db');
 
 		const createSeed = (builtAt, marker) => {
@@ -235,8 +240,10 @@ test('safeEnsureRuntimeDbSeeded degrades gracefully to resolveDbPath when seed c
 	const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'apple-docs-enospc-'));
 	try {
 		const dataDir = path.join(tmpRoot, 'data');
+		const seedDir = path.join(tmpRoot, 'hermes', 'data');
 		fs.mkdirSync(dataDir, { recursive: true });
-		const seedPath = path.join(dataDir, 'apple-docs.db');
+		fs.mkdirSync(seedDir, { recursive: true });
+		const seedPath = path.join(seedDir, 'apple-docs.db');
 		const sdb = new Database(seedPath);
 		sdb.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);');
 		sdb.close();

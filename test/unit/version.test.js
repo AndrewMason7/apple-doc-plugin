@@ -7,7 +7,7 @@ import {
 } from '../../dist/server/handlers/version.js';
 
 test('getIndexMetadata returns real database counts and required keys for shipped db', () => {
-	const db = new AppleDocsDB('./data/apple-docs.db', { readonly: true });
+	const db = new AppleDocsDB('./hermes/data/apple-docs.db', { readonly: true });
 	const meta = getIndexMetadata({ db, client: {}, state: {} });
 
 	assert.ok(meta.version);

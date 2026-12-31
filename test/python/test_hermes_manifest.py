@@ -6,13 +6,16 @@ try:
 except ImportError:
     yaml = None
 
-from bridges.hermes import plugin
+from hermes import plugin
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+HERMES_DIR = ROOT_DIR / "hermes"
 
 
 class TestHermesManifest(unittest.TestCase):
     def test_manifest_structure_and_sdk_alignment(self):
-        manifest_path = Path(__file__).resolve().parent.parent.parent / "plugin.yaml"
-        self.assertTrue(manifest_path.exists(), "plugin.yaml must exist")
+        manifest_path = HERMES_DIR / "plugin.yaml"
+        self.assertTrue(manifest_path.exists(), "hermes/plugin.yaml must exist")
         content = manifest_path.read_text(encoding="utf-8")
 
         if yaml:
@@ -41,16 +44,33 @@ class TestHermesManifest(unittest.TestCase):
         self.assertEqual(data.get("name"), "apple-doc-plugin")
         self.assertEqual(data.get("manifest_version"), 2)
         self.assertEqual(data.get("requires_hermes"), ">=1.1.0")
+        self.assertNotIn("external_dependencies", data)
+        self.assertNotIn("optional_env", data)
 
         decls = plugin.declarations()
         self.assertEqual(sorted(data.get("provides_tools", [])), sorted(decls["provides_tools"]))
         self.assertEqual(sorted(data.get("provides_hooks", [])), sorted(decls["provides_hooks"]))
-        self.assertIn("node", content)
+
+    def test_hermes_subdir_is_self_contained_and_excludes_other_launchers(self):
+        self.assertTrue((HERMES_DIR / "data" / "apple-docs.db").is_file())
+        self.assertTrue((HERMES_DIR / "desktop" / "plugin.js").is_file())
+        self.assertTrue((HERMES_DIR / "dashboard" / "plugin_api.py").is_file())
+        self.assertTrue((HERMES_DIR / "dashboard" / "manifest.json").is_file())
+        self.assertTrue((HERMES_DIR / "skills" / "apple-docs" / "SKILL.md").is_file())
+        self.assertEqual(
+            (HERMES_DIR / "skills" / "apple-docs" / "SKILL.md").read_text(encoding="utf-8"),
+            (ROOT_DIR / "skills" / "apple-docs" / "SKILL.md").read_text(encoding="utf-8"),
+            "hermes/skills/apple-docs/SKILL.md must stay in sync with root skills/apple-docs/SKILL.md",
+        )
+        for excluded in ("plugin.json", "mcp_config.json", "package.json", "bin", "hermes_bridge.py"):
+            self.assertFalse(
+                (HERMES_DIR / excluded).exists(),
+                f"hermes/ subdir must exclude non-Hermes launcher artifact: {excluded}",
+            )
 
     def test_manifests_do_not_claim_unpopulated_multimodal_previews(self):
-        root = Path(__file__).resolve().parent.parent.parent
-        yaml_text = (root / "plugin.yaml").read_text(encoding="utf-8")
-        json_text = (root / "plugin.json").read_text(encoding="utf-8")
+        yaml_text = (HERMES_DIR / "plugin.yaml").read_text(encoding="utf-8")
+        json_text = (ROOT_DIR / "plugin.json").read_text(encoding="utf-8")
         self.assertNotIn("multimodal UI layout previews", yaml_text)
         self.assertNotIn("multimodal UI layout previews", json_text)
 

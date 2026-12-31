@@ -116,8 +116,8 @@ def _find_loaded_engine_module(engine_file: Path) -> Any:
         if mod is None:
             continue
         if not (
-            mod_name == "bridges.hermes.native_engine"
-            or mod_name.endswith(".bridges.hermes.native_engine")
+            mod_name == "hermes.native_engine"
+            or mod_name.endswith(".native_engine")
             or mod_name == "apple_docs_native_engine"
         ):
             continue
@@ -141,9 +141,7 @@ def _load_engine_module() -> Any:
         if _ENGINE_MOD is not None:
             return _ENGINE_MOD
 
-        engine_file = (
-            Path(__file__).resolve().parents[1] / "bridges" / "hermes" / "native_engine.py"
-        ).resolve()
+        engine_file = (Path(__file__).resolve().parents[1] / "native_engine.py").resolve()
 
         # 1. Reuse any already-loaded native_engine module under any Hermes plugin prefix.
         existing = _find_loaded_engine_module(engine_file)
@@ -151,9 +149,9 @@ def _load_engine_module() -> Any:
             _ENGINE_MOD = existing
             return existing
 
-        # 2. Check if bridges.hermes.native_engine is importable directly and matches engine_file.
+        # 2. Check if hermes.native_engine is importable directly and matches engine_file.
         try:
-            from bridges.hermes import native_engine as eng_mod
+            from hermes import native_engine as eng_mod
 
             mod_file = getattr(eng_mod, "__file__", None)
             if mod_file and Path(mod_file).resolve() == engine_file:

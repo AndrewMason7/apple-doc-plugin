@@ -14,7 +14,7 @@ const headings = (text) =>
 	[...text.matchAll(/^### (.+)$/gm)].map((match) => match[1]);
 
 test('End-to-End: shipped index ranks exact names, suffix wildcards, and platforms', async () => {
-	const dbPath = join(__dirname, '../../data/apple-docs.db');
+	const dbPath = join(__dirname, '../../hermes/data/apple-docs.db');
 	const db = new AppleDocsDB(dbPath, { readonly: true });
 	const searchEngine = new HybridSearchEngine(db, { apiKey: null });
 	const state = new ServerState();
@@ -101,7 +101,7 @@ test('End-to-End: shipped index ranks exact names, suffix wildcards, and platfor
 });
 
 test('End-to-End: get_documentation retrieves local symbols and formats cleanly', async () => {
-	const dbPath = join(__dirname, '../../data/apple-docs.db');
+	const dbPath = join(__dirname, '../../hermes/data/apple-docs.db');
 	const db = new AppleDocsDB(dbPath, { readonly: true });
 	const state = new ServerState();
 	const { buildGetDocumentationHandler } =

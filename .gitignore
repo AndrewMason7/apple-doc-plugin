@@ -107,12 +107,13 @@ test-*.js
 *.db-shm
 *.tmp.db
 data/apple-docs.runtime.db*
+hermes/data/apple-docs.runtime.db*
 
 .superpowers/
 docs/superpowers/
 superpowers/
 
-# Root build output only — dashboard/dist/index.js is a shipped plugin payload
+# Root build output only — hermes/dashboard/dist/index.js is a shipped plugin payload
 # and must NOT be ignored (bare `dist` swallowed it and 404'd the dashboard tab).
 /dist
 

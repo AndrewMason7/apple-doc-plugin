@@ -21,18 +21,17 @@ import unittest
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
-BRIDGE_DIR = ROOT_DIR / "bridges" / "hermes"
-for p in (str(ROOT_DIR), str(BRIDGE_DIR)):
-    if p not in sys.path:
-        sys.path.insert(0, p)
+HERMES_DIR = ROOT_DIR / "hermes"
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
 from hermes_sdk.testing import FakeServices, TestHost
 
-from bridges.hermes import plugin
-from bridges.hermes.native_engine import get_native_engine
+from hermes import plugin
+from hermes.native_engine import get_native_engine
 
-PLUGIN_JS = ROOT_DIR / "desktop" / "plugin.js"
-SHIPPED_DB = ROOT_DIR / "data" / "apple-docs.db"
+PLUGIN_JS = HERMES_DIR / "desktop" / "plugin.js"
+SHIPPED_DB = HERMES_DIR / "data" / "apple-docs.db"
 
 
 def _js_block(src: str, start_marker: str, end_marker: str) -> str:
@@ -270,7 +269,7 @@ class TestVersionAndIndexInfoAreDistinct(unittest.TestCase):
             )
 
     def test_formatters_degrade_gracefully_without_an_index(self):
-        from bridges.hermes.native_engine import AppleDocsNativeEngine
+        from hermes.native_engine import AppleDocsNativeEngine
 
         with tempfile.TemporaryDirectory() as tmp:
             engine = AppleDocsNativeEngine(root_dir=Path(tmp))

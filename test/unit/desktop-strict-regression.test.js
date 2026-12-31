@@ -8,7 +8,7 @@ import './mock-sdk-loader.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '../..');
-const BUNDLE_PATH = path.resolve(REPO_ROOT, 'desktop/plugin.js');
+const BUNDLE_PATH = path.resolve(REPO_ROOT, 'hermes/desktop/plugin.js');
 const SRC_DIR = path.resolve(REPO_ROOT, 'desktop/src');
 
 // ----------------------------------------------------------------------------

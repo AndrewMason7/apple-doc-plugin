@@ -6,7 +6,7 @@ import { register } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PLUGIN_PATH = path.resolve(__dirname, '../../desktop/plugin.js');
+const PLUGIN_PATH = path.resolve(__dirname, '../../hermes/desktop/plugin.js');
 
 const ALLOWED_IMPORTS = new Set([
 	'@hermes/plugin-sdk',

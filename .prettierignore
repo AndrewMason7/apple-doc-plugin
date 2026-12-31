@@ -4,7 +4,7 @@
 
 # Shipped dashboard bundle: a hand-formatted browser payload, not build output
 # that prettier should rewrap.
-dashboard/dist/
+hermes/dashboard/dist/
 
 # Test and runtime caches
 .pytest_cache/

@@ -166,7 +166,7 @@ async function runBenchmark() {
 		'========================================================================\n',
 	);
 
-	const db = new Database('data/apple-docs.db', { readonly: true });
+	const db = new Database('hermes/data/apple-docs.db', { readonly: true });
 
 	// 1. Collect target symbols
 	const targetIds = new Set<string>();

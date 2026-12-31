@@ -6,7 +6,7 @@ import { HybridSearchEngine } from '../../dist/server/services/search/hybrid-sea
 import { ServerState } from '../../dist/server/state.js';
 
 test('Observation framework integrity: no foreign symbols in Observation', async () => {
-	const db = new AppleDocsDB('data/apple-docs.db');
+	const db = new AppleDocsDB('hermes/data/apple-docs.db', { readonly: true });
 
 	// Query foreign symbols currently tagged as 'Observation'
 	const row = db.db

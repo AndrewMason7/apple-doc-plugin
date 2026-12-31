@@ -24,7 +24,7 @@ test('npm pack: tarball bundle meets size ceiling and file allowlist', () => {
 
 	// Required runtime files
 	assert.ok(
-		filenames.includes('data/apple-docs.db'),
+		filenames.includes('hermes/data/apple-docs.db'),
 		'Missing SQLite database',
 	);
 	if (fs.existsSync('assets/apple-docs-vectors-768d.db.gz')) {

@@ -9,10 +9,11 @@ from hermes_sdk.hooks import TerminalOutput
 from hermes_sdk.providers import ContextReferenceProvider
 from hermes_sdk.testing import FakeServices, TestHost
 
-from bridges.hermes import plugin
-from bridges.hermes.native_engine import get_native_engine
+from hermes import plugin
+from hermes.native_engine import get_native_engine
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
+HERMES_DIR = ROOT_DIR / "hermes"
 
 
 class TestHermesUltraSurfaces(unittest.TestCase):
@@ -128,7 +129,7 @@ class TestHermesUltraSurfaces(unittest.TestCase):
         self.assertIn("NavigationSplitView", expanded)
 
     def test_dashboard_plugin_api_routes(self):
-        api_path = ROOT_DIR / "dashboard" / "plugin_api.py"
+        api_path = HERMES_DIR / "dashboard" / "plugin_api.py"
         spec = importlib.util.spec_from_file_location("test_apple_docs_api", str(api_path))
         assert spec is not None and spec.loader is not None
         mod = importlib.util.module_from_spec(spec)
@@ -178,7 +179,7 @@ class TestHermesUltraSurfaces(unittest.TestCase):
         self.assertGreater(all_idioms["count"], 10)
 
     def test_desktop_plugin_manifest_and_sdk_imports(self):
-        desktop_js = (ROOT_DIR / "desktop" / "plugin.js").read_text(encoding="utf-8")
+        desktop_js = (HERMES_DIR / "desktop" / "plugin.js").read_text(encoding="utf-8")
         self.assertIn("id: PLUGIN_ID", desktop_js)
         self.assertIn("const PLUGIN_ID = 'apple-doc-plugin'", desktop_js)
         self.assertIn("from '@hermes/plugin-sdk'", desktop_js)
@@ -186,10 +187,10 @@ class TestHermesUltraSurfaces(unittest.TestCase):
 
     def test_dashboard_manifest_entry_resolves_and_registers(self):
         manifest = json.loads(
-            (ROOT_DIR / "dashboard" / "manifest.json").read_text(encoding="utf-8")
+            (HERMES_DIR / "dashboard" / "manifest.json").read_text(encoding="utf-8")
         )
         entry = manifest.get("entry", "dist/index.js")
-        entry_path = ROOT_DIR / "dashboard" / entry
+        entry_path = HERMES_DIR / "dashboard" / entry
         self.assertTrue(
             entry_path.is_file(),
             f"dashboard manifest entry must resolve to a real file: dashboard/{entry}",
@@ -212,28 +213,9 @@ class TestHermesUltraSurfaces(unittest.TestCase):
         for field in ("symbolCount", "frameworkCount"):
             self.assertIn(field, stats)
 
-    def test_bridge_child_env_isolates_credentials(self):
-        """The bridge child env must pin APPLE_DOCS_DISABLE_ADC=1, resolve GEMINI_API_KEY
-        only via injected services.secrets resolver, and never inherit ambient Google credentials."""
-        from bridges.hermes import hermes_bridge
-
-        env = hermes_bridge._build_isolated_child_env()
-        self.assertEqual(env.get("APPLE_DOCS_DISABLE_ADC"), "1")
-        self.assertNotIn("GEMINI_API_KEY", env)
-        self.assertNotIn("GOOGLE_APPLICATION_CREDENTIALS", env)
-        self.assertNotIn("GOOGLE_API_KEY", env)
-        self.assertNotIn("GOOGLE_CLOUD_PROJECT", env)
-        self.assertIn("PATH", env)
-
-        env_with_secret = hermes_bridge._build_isolated_child_env(
-            secret_resolver=lambda key: "profile-scoped-key" if key == "GEMINI_API_KEY" else None
-        )
-        self.assertEqual(env_with_secret.get("GEMINI_API_KEY"), "profile-scoped-key")
-        self.assertEqual(env_with_secret.get("APPLE_DOCS_DISABLE_ADC"), "1")
-
     def test_docc_ssrf_and_prompt_injection_guards(self):
         """Regression E2.1 + E2.3: reject traversal/query/fragment DocC paths and javascript: links."""
-        from bridges.hermes import native_engine as ne
+        from hermes import native_engine as ne
 
         for bad in (
             "documentation/../../../x?a=b#",

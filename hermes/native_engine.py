@@ -675,7 +675,7 @@ class AppleDocsNativeEngine:
 
     def __init__(self, root_dir: Optional[Path] = None, db_path: Optional[Path] = None) -> None:
         self._custom_root = root_dir is not None
-        self.root_dir = (root_dir or Path(__file__).resolve().parents[2]).resolve()
+        self.root_dir = (root_dir or Path(__file__).resolve().parent).resolve()
         self._explicit_db_path = Path(db_path).resolve() if db_path else None
         self._docc_cache: "collections.OrderedDict[str, Dict[str, Any]]" = collections.OrderedDict()
         self._docc_neg_cache: "collections.OrderedDict[str, float]" = collections.OrderedDict()

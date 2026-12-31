@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
-const OUT_FILE = path.resolve(ROOT, 'desktop/plugin.js');
+const OUT_FILE = path.resolve(ROOT, 'hermes/desktop/plugin.js');
 
 const MODULE_ORDER = [
 	'desktop/src/data/constants.js',
@@ -152,7 +152,7 @@ function verifyStaticInvariants(bundled) {
 		checkSyntax(OUT_FILE);
 	} catch (err) {
 		errors.push(
-			`Syntax error in desktop/plugin.js: ${err.stderr?.toString() || err.message}`,
+			`Syntax error in hermes/desktop/plugin.js: ${err.stderr?.toString() || err.message}`,
 		);
 	}
 
@@ -219,6 +219,7 @@ function bundle() {
 	}
 
 	const bundled = chunks.join('\n\n') + '\n';
+	fs.mkdirSync(path.dirname(OUT_FILE), { recursive: true });
 	fs.writeFileSync(OUT_FILE, bundled, 'utf8');
 	verifyStaticInvariants(bundled);
 	const bytes = fs.statSync(OUT_FILE).size;

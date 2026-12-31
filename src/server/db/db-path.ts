@@ -25,7 +25,7 @@ const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 
 export const PROJECT_ROOT = resolve(MODULE_DIR, '../../..');
 
-export const SEED_DB_RELATIVE_PATH = join('data', 'apple-docs.db');
+export const SEED_DB_RELATIVE_PATH = join('hermes', 'data', 'apple-docs.db');
 
 export const DEFAULT_DB_RELATIVE_PATH = join('data', 'apple-docs.runtime.db');
 

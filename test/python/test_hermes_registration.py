@@ -5,9 +5,10 @@ from hermes_sdk import Plugin
 from hermes_sdk.providers import ContextReferenceProvider
 from hermes_sdk.testing import FakeServices, TestHost
 
-from bridges.hermes import plugin
+from hermes import plugin
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
+HERMES_DIR = ROOT_DIR / "hermes"
 
 
 class TestHermesRegistration(unittest.TestCase):
@@ -36,7 +37,7 @@ class TestHermesRegistration(unittest.TestCase):
         skill = skill_exts[0]
         self.assertEqual(skill.name, "apple-docs")
         self.assertEqual(str(skill.path), "skills/apple-docs/SKILL.md")
-        self.assertTrue((ROOT_DIR / skill.path).is_file())
+        self.assertTrue((HERMES_DIR / skill.path).is_file())
         self.assertGreater(len(skill.description), 10)
 
         slash_exts = [ext for ext in plugin.extensions if type(ext).__name__ == "SlashCommand"]
