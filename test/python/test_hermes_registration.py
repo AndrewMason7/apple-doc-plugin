@@ -60,9 +60,11 @@ class TestHermesRegistration(unittest.TestCase):
         self.assertEqual(len(prompt_surfaces), 1)
         self.assertEqual(prompt_surfaces[0].max_chars, 600)
 
-        ref_providers = [p for p in plugin.providers if isinstance(p, ContextReferenceProvider)]
-        self.assertEqual(len(ref_providers), 1)
-        self.assertEqual(ref_providers[0].prefix, "apple")
+        factories = plugin.provider_factories
+        self.assertEqual(len(factories), 1)
+        provider = factories[0](FakeServices().to_services())
+        self.assertIsInstance(provider, ContextReferenceProvider)
+        self.assertEqual(provider.prefix, "apple")
 
     def test_testhost_activation_and_cleanup_lifecycle(self):
         with TestHost(plugin, services=FakeServices(), plugin_id="apple-doc-plugin") as host:

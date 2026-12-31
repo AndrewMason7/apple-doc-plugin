@@ -10,14 +10,15 @@
    the same markdown; `index_info` owns the detailed SQLite breakdown.
 """
 
+import gzip
 import json
 import re
 import shutil
-import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from collections import Counter
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -31,7 +32,7 @@ from hermes import plugin
 from hermes.native_engine import get_native_engine
 
 PLUGIN_JS = HERMES_DIR / "desktop" / "plugin.js"
-SHIPPED_DB = HERMES_DIR / "data" / "apple-docs.db"
+CORPUS_MANIFEST = HERMES_DIR / "data" / "corpus.manifest.json"
 
 
 def _js_block(src: str, start_marker: str, end_marker: str) -> str:
@@ -84,15 +85,25 @@ def _run_fallback_probe() -> dict:
 
 
 def _shipped_db_framework_counts() -> dict:
-    conn = sqlite3.connect(f"file:{SHIPPED_DB}?mode=ro", uri=True)
-    try:
-        rows = conn.execute(
-            "SELECT framework, COUNT(*) FROM symbols GROUP BY framework"
-        ).fetchall()
-        meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
-    finally:
-        conn.close()
-    return {"frameworks": {name: count for name, count in rows}, "meta": meta}
+    manifest = json.loads(CORPUS_MANIFEST.read_text(encoding="utf-8"))
+    counts: Counter[str] = Counter()
+    total = 0
+    for shard in manifest["shards"]:
+        shard_path = CORPUS_MANIFEST.parent / shard["file"]
+        with gzip.open(shard_path, "rt", encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                counts[row[1]] += 1
+                total += 1
+    return {
+        "frameworks": dict(counts),
+        "meta": {
+            "symbol_count": str(total),
+            "semantic_item_count": "0",
+        },
+    }
 
 
 @unittest.skipUnless(shutil.which("node"), "node is required to execute desktop/plugin.js")
@@ -239,7 +250,7 @@ class TestVersionAndIndexInfoAreDistinct(unittest.TestCase):
     def test_version_is_concise_identity(self):
         md = self.version_md
         self.assertIn("Engine v1.1.0", md)
-        self.assertIn("95,899", md)
+        self.assertIn("118,255", md)
         self.assertIn("Runtime:", md)
         self.assertIn("Dense Vectors:", md)
         self.assertTrue("not hydrated" in md or "hydrated" in md)
@@ -253,8 +264,13 @@ class TestVersionAndIndexInfoAreDistinct(unittest.TestCase):
         self.assertIn("URI mode:", md)
         self.assertIn("read-only", md)
         self.assertIn("FTS5 status:", md)
-        self.assertIn("Per-Framework Symbol Counts (30)", md)
-        for framework, count in (("Swift", "18,442"), ("RealityKit", "6,235"), ("Observation", "37")):
+        self.assertIn("Per-Framework Symbol Counts (49)", md)
+        for framework, count in (
+            ("Swift", "18,462"),
+            ("RealityKit", "6,275"),
+            ("FoundationModels", "795"),
+            ("Observation", "38"),
+        ):
             self.assertIn(f"| **{framework}** | {count} |", md)
         self.assertIn("semantic_item_count", md)
         self.assertIn("npm run download-vectors", md)

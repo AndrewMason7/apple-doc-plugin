@@ -8,9 +8,9 @@ author: Andrew Mason <https://github.com/AndrewMason7>
 license: MIT
 homepage: https://github.com/AndrewMason7/apple-doc-plugin
 description: >
-  Offline-first Apple Developer Documentation suite for Hermes: 95,899 symbols across
-  30 Apple frameworks with sub-5ms SQLite FTS5 search, React/Web/Android-to-SwiftUI idiom
-  RRF bridge, automatic Swift compiler diagnostic grounding hook, @apple: context
+  Offline-first Apple Developer Documentation suite for Hermes: 118,255 iOS 27.4 symbols
+  across 49 Apple frameworks with sub-5ms SQLite FTS5 search, React/Web/Android-to-SwiftUI
+  idiom RRF bridge, automatic Swift compiler diagnostic grounding hook, @apple: context
   references, /apple-docs demo command, and an interactive Hermes Desktop Studio.
 tags:
   - apple

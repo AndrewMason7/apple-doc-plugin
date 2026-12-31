@@ -1,6 +1,8 @@
 """FastAPI backend routes for Apple Docs Studio in Hermes Desktop & Dashboard.
 
-Mounted at `/api/plugins/apple-doc-plugin/` by the Hermes dashboard/desktop plugin host.
+Mounted at `/api/plugins/apple-doc-plugin/` by the Hermes dashboard/desktop plugin host
+via `dashboard_backend` (profile-scoped `DashboardServices` in both `in_process` and
+`host` isolation modes).
 """
 
 from __future__ import annotations
@@ -8,6 +10,7 @@ from __future__ import annotations
 import copy
 import importlib.util
 import logging
+import os
 import sys
 import threading
 from pathlib import Path
@@ -64,8 +67,6 @@ except (ImportError, ModuleNotFoundError):
             return decorator
 
 
-router = APIRouter()
-
 _ENGINE_MOD: Any = None
 _ENGINE_LOCK = threading.Lock()
 _NORMALIZED_IDIOMS_CACHE: list[tuple[dict[str, Any], str, str]] | None = None
@@ -111,7 +112,7 @@ def _unwrap_bool(val: Any, default: bool) -> bool:
 
 def _find_loaded_engine_module(engine_file: Path) -> Any:
     """Reuse an already-loaded native_engine module matching engine_file to prevent split-brain."""
-    resolved_target = engine_file.resolve()
+    resolved_target = Path(os.path.realpath(str(engine_file)))
     for mod_name, mod in list(sys.modules.items()):
         if mod is None:
             continue
@@ -125,7 +126,7 @@ def _find_loaded_engine_module(engine_file: Path) -> Any:
         if not mod_file:
             continue
         try:
-            if Path(mod_file).resolve() == resolved_target and hasattr(mod, "get_native_engine"):
+            if Path(os.path.realpath(str(mod_file))) == resolved_target and hasattr(mod, "get_native_engine"):
                 return mod
         except OSError:
             continue
@@ -141,7 +142,10 @@ def _load_engine_module() -> Any:
         if _ENGINE_MOD is not None:
             return _ENGINE_MOD
 
-        engine_file = (Path(__file__).resolve().parents[1] / "native_engine.py").resolve()
+        plugin_root = Path(os.path.realpath(str(Path(__file__).resolve().parents[1])))
+        engine_file = Path(os.path.realpath(str(plugin_root / "native_engine.py")))
+        if not engine_file.is_relative_to(plugin_root):
+            raise HTTPException(status_code=500, detail="Native documentation engine unavailable.")
 
         # 1. Reuse any already-loaded native_engine module under any Hermes plugin prefix.
         existing = _find_loaded_engine_module(engine_file)
@@ -154,13 +158,13 @@ def _load_engine_module() -> Any:
             from hermes import native_engine as eng_mod
 
             mod_file = getattr(eng_mod, "__file__", None)
-            if mod_file and Path(mod_file).resolve() == engine_file:
+            if mod_file and Path(os.path.realpath(str(mod_file))) == engine_file:
                 _ENGINE_MOD = eng_mod
                 return eng_mod
         except ImportError:
             pass
 
-        # 3. Load from relative file path as a last resort.
+        # 3. Load from confined sibling path as a last resort.
         if not engine_file.is_file():
             raise HTTPException(status_code=500, detail="Native documentation engine unavailable.")
 
@@ -204,11 +208,35 @@ def _engine() -> Any:
     return mod.get_native_engine()
 
 
-@router.get("/status")
-def get_status() -> dict[str, Any]:
-    """Return index readiness stats, symbol/framework counts, and engine metadata."""
+def _redact_payload(payload: Any, services: Any) -> Any:
+    redaction = getattr(services, "redaction", None) if services is not None else None
+    if redaction is None:
+        return payload
+    mod = _load_engine_module()
+    helper = getattr(mod, "redact_value_with_service", None)
+    if callable(helper):
+        return helper(payload, redaction)
+    return payload
+
+
+def _resolve_request_services(dashboard_services: Any) -> Any:
+    """Resolve the active profile's `Services` inside a mounted dashboard request."""
+    if dashboard_services is None:
+        return None
     try:
-        return _engine().get_index_stats()
+        return dashboard_services.services
+    except RuntimeError as exc:
+        raise HTTPException(status_code=403, detail="Plugin is not active in this profile.") from exc
+
+
+def get_status(*, services: Any = None) -> dict[str, Any]:
+    """Return index readiness stats, symbol/framework counts, and engine metadata."""
+    policy = getattr(services, "policy", None) if services is not None else None
+    data_dir = getattr(services, "data_dir", None) if services is not None else None
+    try:
+        return _engine().get_index_stats(policy_service=policy, data_dir=data_dir)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="Apple Docs index read blocked by host policy.") from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -216,7 +244,6 @@ def get_status() -> dict[str, Any]:
         raise HTTPException(status_code=500, detail="Failed to fetch index stats.") from exc
 
 
-@router.get("/search")
 def search_docs(
     q: str = Query("", description="Symbol name, wildcard ('Grid*'), React/Android idiom, or behavioral query"),
     mode: str = Query("semantic", description="semantic | lexical"),
@@ -224,6 +251,8 @@ def search_docs(
     platform: str | None = Query(None, description="Optional platform filter (e.g. iOS, visionOS)"),
     symbol_type: str | None = Query(None, description="Optional symbol kind filter"),
     limit: int = Query(20, ge=1, le=100),
+    *,
+    services: Any = None,
 ) -> dict[str, Any]:
     """Execute hybrid Reciprocal Rank Fusion semantic search or lexical FTS5 search."""
     q_val = _unwrap_opt_str(q, name="q", ignore_all=False) or ""
@@ -245,23 +274,33 @@ def search_docs(
         limit_int = 20
     limit_int = max(1, min(limit_int, 100))
 
+    policy = getattr(services, "policy", None) if services is not None else None
+    data_dir = getattr(services, "data_dir", None) if services is not None else None
     try:
         eng = _engine()
         if mode_val == "lexical" or "*" in q_val or "?" in q_val:
-            return eng.search_symbols_data(
+            result = eng.search_symbols_data(
                 query=q_val,
                 framework=framework_val,
                 platform=platform_val,
                 symbol_type=symbol_type_val,
                 max_results=limit_int,
+                policy_service=policy,
+                data_dir=data_dir,
             )
-        return eng.semantic_search_data(
-            query=q_val,
-            framework=framework_val,
-            platform=platform_val,
-            symbol_type=symbol_type_val,
-            max_results=limit_int,
-        )
+        else:
+            result = eng.semantic_search_data(
+                query=q_val,
+                framework=framework_val,
+                platform=platform_val,
+                symbol_type=symbol_type_val,
+                max_results=limit_int,
+                policy_service=policy,
+                data_dir=data_dir,
+            )
+        return _redact_payload(result, services)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="Apple Docs index read blocked by host policy.") from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -272,12 +311,13 @@ def search_docs(
         raise HTTPException(status_code=500, detail="Search failed due to an internal error.") from exc
 
 
-@router.get("/doc")
 def get_doc(
     path: str = Query(..., description="Symbol title or DocC path"),
     framework: str | None = Query(None, description="Optional framework disambiguator"),
     concise: bool = Query(False),
     live: bool = Query(True, description="Enrich with live developer.apple.com DocC JSON when reachable"),
+    *,
+    services: Any = None,
 ) -> dict[str, Any]:
     """Retrieve grounded documentation for an exact Apple symbol or DocC path."""
     path_val = _unwrap_opt_str(path, name="path", ignore_all=False)
@@ -288,13 +328,22 @@ def get_doc(
     concise_val = _unwrap_bool(concise, False)
     live_val = _unwrap_bool(live, True)
 
+    policy = getattr(services, "policy", None) if services is not None else None
+    http = getattr(services, "http", None) if services is not None else None
+    data_dir = getattr(services, "data_dir", None) if services is not None else None
     try:
-        return _engine().get_documentation_data(
+        result = _engine().get_documentation_data(
             path=path_val,
             framework=framework_val,
             concise=concise_val,
             allow_network=live_val,
+            http_service=http,
+            policy_service=policy,
+            data_dir=data_dir,
         )
+        return _redact_payload(result, services)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="Apple Docs index read blocked by host policy.") from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -302,7 +351,6 @@ def get_doc(
         raise HTTPException(status_code=500, detail="Failed to fetch documentation.") from exc
 
 
-@router.get("/idioms")
 def get_idioms(
     ecosystem: str | None = Query(None, description="react | web | android | general"),
     q: str | None = Query(None, description="Filter idioms"),
@@ -335,8 +383,11 @@ def get_idioms(
         raise HTTPException(status_code=500, detail="Failed to fetch idioms.") from exc
 
 
-@router.post("/diagnose")
-def diagnose_build_output(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:  # noqa: B008
+def diagnose_build_output(
+    payload: dict[str, Any] = Body(default={}),  # noqa: B008
+    *,
+    services: Any = None,
+) -> dict[str, Any]:
     """Extract deprecated/missing Apple symbols from Swift/Xcode build output and ground them."""
     raw_payload = _unwrap_param(payload, default={})
     if not isinstance(raw_payload, dict):
@@ -352,10 +403,19 @@ def diagnose_build_output(payload: dict[str, Any] = Body(default={})) -> dict[st
     except (ValueError, TypeError):
         returncode = 1
 
+    policy = getattr(services, "policy", None) if services is not None else None
+    data_dir = getattr(services, "data_dir", None) if services is not None else None
     try:
-        return _engine().diagnose_compiler_output(
-            command=command, output=output, returncode=returncode
+        result = _engine().diagnose_compiler_output(
+            command=command,
+            output=output,
+            returncode=returncode,
+            policy_service=policy,
+            data_dir=data_dir,
         )
+        return _redact_payload(result, services)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="Apple Docs index read blocked by host policy.") from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -363,11 +423,15 @@ def diagnose_build_output(payload: dict[str, Any] = Body(default={})) -> dict[st
         raise HTTPException(status_code=500, detail="Diagnosis failed.") from exc
 
 
-@router.get("/demo")
-def run_demo() -> dict[str, Any]:
+def run_demo(*, services: Any = None) -> dict[str, Any]:
     """Run full showcase benchmark across stats, search, idioms, and compiler diagnostics."""
+    policy = getattr(services, "policy", None) if services is not None else None
+    data_dir = getattr(services, "data_dir", None) if services is not None else None
     try:
-        return _engine().run_showcase_demo()
+        result = _engine().run_showcase_demo(policy_service=policy, data_dir=data_dir)
+        return _redact_payload(result, services)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail="Apple Docs index read blocked by host policy.") from exc
     except HTTPException:
         raise
     except Exception as exc:
@@ -375,13 +439,88 @@ def run_demo() -> dict[str, Any]:
         raise HTTPException(status_code=500, detail="Showcase demo failed.") from exc
 
 
+def build_router(dashboard_services: Any = None) -> APIRouter:
+    """Build the FastAPI APIRouter bound to Hermes's request-scoped DashboardServices."""
+    routes = APIRouter()
+
+    @routes.get("/status")
+    def _status() -> dict[str, Any]:
+        return get_status(services=_resolve_request_services(dashboard_services))
+
+    @routes.get("/search")
+    def _search(
+        q: str = Query("", description="Symbol name, wildcard ('Grid*'), React/Android idiom, or behavioral query"),
+        mode: str = Query("semantic", description="semantic | lexical"),
+        framework: str | None = Query(None, description="Optional framework filter (e.g. SwiftUI)"),
+        platform: str | None = Query(None, description="Optional platform filter (e.g. iOS, visionOS)"),
+        symbol_type: str | None = Query(None, description="Optional symbol kind filter"),
+        limit: int = Query(20, ge=1, le=100),
+    ) -> dict[str, Any]:
+        return search_docs(
+            q=q,
+            mode=mode,
+            framework=framework,
+            platform=platform,
+            symbol_type=symbol_type,
+            limit=limit,
+            services=_resolve_request_services(dashboard_services),
+        )
+
+    @routes.get("/doc")
+    def _doc(
+        path: str = Query(..., description="Symbol title or DocC path"),
+        framework: str | None = Query(None, description="Optional framework disambiguator"),
+        concise: bool = Query(False),
+        live: bool = Query(True, description="Enrich with live developer.apple.com DocC JSON when reachable"),
+    ) -> dict[str, Any]:
+        return get_doc(
+            path=path,
+            framework=framework,
+            concise=concise,
+            live=live,
+            services=_resolve_request_services(dashboard_services),
+        )
+
+    @routes.get("/idioms")
+    def _idioms(
+        ecosystem: str | None = Query(None, description="react | web | android | general"),
+        q: str | None = Query(None, description="Filter idioms"),
+    ) -> dict[str, Any]:
+        _resolve_request_services(dashboard_services)
+        return get_idioms(ecosystem=ecosystem, q=q)
+
+    @routes.post("/diagnose")
+    def _diagnose(payload: dict[str, Any] = Body(default={})) -> dict[str, Any]:  # noqa: B008
+        return diagnose_build_output(
+            payload=payload,
+            services=_resolve_request_services(dashboard_services),
+        )
+
+    @routes.get("/demo")
+    def _demo() -> dict[str, Any]:
+        return run_demo(services=_resolve_request_services(dashboard_services))
+
+    return routes
+
+
+class AppleDocsDashboardBackend:
+    """Hermes DashboardBackend exporting profile-scoped FastAPI routes."""
+
+    def build_router(self, services: Any) -> APIRouter:
+        return build_router(services)
+
+
+dashboard_backend = AppleDocsDashboardBackend()
+
 __all__ = [
+    "AppleDocsDashboardBackend",
     "HTTPException",
+    "build_router",
+    "dashboard_backend",
     "diagnose_build_output",
     "get_doc",
     "get_idioms",
     "get_status",
-    "router",
     "run_demo",
     "search_docs",
 ]

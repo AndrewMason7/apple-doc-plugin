@@ -52,7 +52,26 @@ class TestHermesManifest(unittest.TestCase):
         self.assertEqual(sorted(data.get("provides_hooks", [])), sorted(decls["provides_hooks"]))
 
     def test_hermes_subdir_is_self_contained_and_excludes_other_launchers(self):
-        self.assertTrue((HERMES_DIR / "data" / "apple-docs.db").is_file())
+        import json
+
+        manifest_file = HERMES_DIR / "data" / "corpus.manifest.json"
+        self.assertTrue(manifest_file.is_file())
+        self.assertFalse(
+            (HERMES_DIR / "data" / "apple-docs.db").exists(),
+            "hermes/data must ship plain-text .jsonl.gz shards, never binary apple-docs.db",
+        )
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+        self.assertEqual(manifest.get("formatVersion"), 1)
+        shards = manifest.get("shards") or []
+        self.assertGreaterEqual(len(shards), 1)
+        for shard in shards:
+            shard_path = HERMES_DIR / "data" / shard["file"]
+            self.assertTrue(shard_path.is_file(), f"Missing shard {shard['file']}")
+            self.assertLess(
+                shard_path.stat().st_size,
+                1024 * 1024,
+                f"Shard {shard['file']} must stay under Hermes 1024 KB single-file limit",
+            )
         self.assertTrue((HERMES_DIR / "desktop" / "plugin.js").is_file())
         self.assertTrue((HERMES_DIR / "dashboard" / "plugin_api.py").is_file())
         self.assertTrue((HERMES_DIR / "dashboard" / "manifest.json").is_file())

@@ -23,8 +23,8 @@ class TestHermesUltraSurfaces(unittest.TestCase):
     def test_native_engine_index_stats(self):
         stats = self.engine.get_index_stats()
         self.assertTrue(stats["ok"])
-        self.assertGreaterEqual(stats["symbolCount"], 95000)
-        self.assertGreaterEqual(stats["frameworkCount"], 20)
+        self.assertGreaterEqual(stats["symbolCount"], 115000)
+        self.assertGreaterEqual(stats["frameworkCount"], 40)
 
     def test_wildcard_and_idiom_rrf_search(self):
         wc = self.engine.search_symbols_data("Navigation*View", framework="SwiftUI", max_results=10)
@@ -93,7 +93,7 @@ class TestHermesUltraSurfaces(unittest.TestCase):
             self.assertIn("::apple-doc{", demo_md)
 
             status_md = host.run_command("apple-docs", "status")
-            self.assertIn("95,899", status_md)
+            self.assertIn("118,255", status_md)
 
             idiom_md = host.run_command("apple-docs", "idiom SharedPreferences")
             self.assertIn("AppStorage", idiom_md)
@@ -103,7 +103,7 @@ class TestHermesUltraSurfaces(unittest.TestCase):
 
             cli_status = host.run_command("apple-docs status", {})
             status_text = cli_status.text if hasattr(cli_status, "text") else str(cli_status)
-            self.assertIn("95,899", status_text)
+            self.assertIn("118,255", status_text)
 
             cli_search = host.run_command(
                 "apple-docs search", {"query": "Navigation*View", "framework": "SwiftUI"}
@@ -112,9 +112,10 @@ class TestHermesUltraSurfaces(unittest.TestCase):
             self.assertIn("NavigationSplitView", search_text)
 
     def test_context_reference_provider_autocomplete_and_expand(self):
-        providers = [p for p in plugin.providers if isinstance(p, ContextReferenceProvider)]
-        self.assertEqual(len(providers), 1)
-        provider = providers[0]
+        factories = plugin.provider_factories
+        self.assertEqual(len(factories), 1)
+        provider = factories[0](FakeServices().to_services())
+        self.assertIsInstance(provider, ContextReferenceProvider)
         self.assertEqual(provider.prefix, "apple")
 
         defaults = asyncio.run(provider.autocomplete("", limit=5))
@@ -136,7 +137,7 @@ class TestHermesUltraSurfaces(unittest.TestCase):
         spec.loader.exec_module(mod)
 
         st = mod.get_status()
-        self.assertGreaterEqual(st["symbolCount"], 95000)
+        self.assertGreaterEqual(st["symbolCount"], 115000)
 
         sr = mod.search_docs(
             q="useEffect", mode="semantic", framework="SwiftUI", platform=None, symbol_type=None, limit=5
@@ -253,8 +254,8 @@ class TestHermesUltraSurfaces(unittest.TestCase):
         self.assertEqual(stats.get("dbMode"), "read-only")
         self.assertTrue(stats.get("ftsHealthy"))
 
-        providers = [p for p in plugin.providers if isinstance(p, ContextReferenceProvider)]
-        provider = providers[0]
+        factories = plugin.provider_factories
+        provider = factories[0](FakeServices().to_services())
         calls = 0
         orig = self.engine.get_documentation_data
 

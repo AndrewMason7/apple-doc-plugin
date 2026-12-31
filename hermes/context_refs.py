@@ -5,10 +5,14 @@ from __future__ import annotations
 import asyncio
 from typing import List, Optional
 
-from hermes_sdk import Plugin
+from hermes_sdk import Plugin, Services
 from hermes_sdk.providers import ContextCompletionItem, ContextReferenceProvider
 
-from .native_engine import CROSS_FRAMEWORK_IDIOMS, get_native_engine
+from .native_engine import (
+    CROSS_FRAMEWORK_IDIOMS,
+    get_native_engine,
+    redact_text_with_service,
+)
 
 context_refs_plugin = Plugin()
 
@@ -20,9 +24,15 @@ class AppleDocsContextReferenceProvider(ContextReferenceProvider):
         "(@apple:NavigationSplitView)"
     )
 
+    def __init__(self, services: Optional[Services] = None) -> None:
+        self._services = services
+
     async def autocomplete(
         self, query: str, *, limit: int = 10
     ) -> List[ContextCompletionItem]:
+        policy = getattr(self._services, "policy", None) if self._services is not None else None
+        data_dir = getattr(self._services, "data_dir", None) if self._services is not None else None
+
         def _lookup() -> List[ContextCompletionItem]:
             eng = get_native_engine()
             q = (query or "").strip()
@@ -57,9 +67,16 @@ class AppleDocsContextReferenceProvider(ContextReferenceProvider):
                     if len(items) >= 3:
                         break
 
-            res = eng.search_symbols_data(q, max_results=max(limit - len(items), 4))[
-                "results"
-            ]
+            try:
+                res = eng.search_symbols_data(
+                    q,
+                    max_results=max(limit - len(items), 4),
+                    policy_service=policy,
+                    data_dir=data_dir,
+                )["results"]
+            except PermissionError:
+                return items
+
             for r in res:
                 clean_title = (
                     r["title"]
@@ -89,7 +106,12 @@ class AppleDocsContextReferenceProvider(ContextReferenceProvider):
         if not clean:
             return None
 
-        def _resolve() -> str:
+        policy = getattr(self._services, "policy", None) if self._services is not None else None
+        http = getattr(self._services, "http", None) if self._services is not None else None
+        redaction = getattr(self._services, "redaction", None) if self._services is not None else None
+        data_dir = getattr(self._services, "data_dir", None) if self._services is not None else None
+
+        def _resolve() -> Optional[str]:
             eng = get_native_engine()
             has_fw_slash = (
                 "/" in clean
@@ -97,42 +119,88 @@ class AppleDocsContextReferenceProvider(ContextReferenceProvider):
                 and not clean.startswith("/")
             )
 
-            # 1. Resolve offline candidates first (zero network I/O).
-            resolved_args: Optional[tuple[str, Optional[str]]] = None
-            if has_fw_slash:
-                fw, sym = clean.split("/", 1)
-                if eng.resolve_symbol(sym, framework=fw).get("status") == "resolved":
-                    resolved_args = (sym, fw)
-
-            if resolved_args is None:
-                if eng.resolve_symbol(clean).get("status") == "resolved":
-                    resolved_args = (clean, None)
-
-            # 2. Fetch at most ONCE with live DocC enrichment and render purely.
-            if resolved_args is not None:
-                sym_arg, fw_arg = resolved_args
-                doc = eng.get_documentation_data(
-                    sym_arg, framework=fw_arg, concise=True, allow_network=True
-                )
-                if doc.get("ok"):
-                    return eng.render_documentation_markdown(doc, concise=True)
-            elif "/" in clean:
+            try:
+                # 1. Resolve offline candidates first (zero network I/O).
+                resolved_args: Optional[tuple[str, Optional[str]]] = None
                 if has_fw_slash:
                     fw, sym = clean.split("/", 1)
-                    doc = eng.get_documentation_data(
-                        sym, framework=fw, concise=True, allow_network=True
-                    )
-                else:
-                    doc = eng.get_documentation_data(
-                        clean, concise=True, allow_network=True
-                    )
-                if doc.get("ok"):
-                    return eng.render_documentation_markdown(doc, concise=True)
+                    if (
+                        eng.resolve_symbol(
+                            sym, framework=fw, policy_service=policy, data_dir=data_dir
+                        ).get("status")
+                        == "resolved"
+                    ):
+                        resolved_args = (sym, fw)
 
-            sem = eng.semantic_search_data(clean, max_results=5)
-            return eng.format_search_markdown(sem, semantic=True)
+                if resolved_args is None:
+                    if (
+                        eng.resolve_symbol(clean, policy_service=policy, data_dir=data_dir).get("status")
+                        == "resolved"
+                    ):
+                        resolved_args = (clean, None)
+
+                # 2. Fetch at most ONCE with live DocC enrichment via Hermes HttpService.
+                if resolved_args is not None:
+                    sym_arg, fw_arg = resolved_args
+                    doc = eng.get_documentation_data(
+                        sym_arg,
+                        framework=fw_arg,
+                        concise=True,
+                        allow_network=True,
+                        http_service=http,
+                        policy_service=policy,
+                        data_dir=data_dir,
+                    )
+                    if doc.get("ok"):
+                        return redact_text_with_service(
+                            eng.render_documentation_markdown(doc, concise=True),
+                            redaction,
+                        )
+                elif "/" in clean:
+                    if has_fw_slash:
+                        fw, sym = clean.split("/", 1)
+                        doc = eng.get_documentation_data(
+                            sym,
+                            framework=fw,
+                            concise=True,
+                            allow_network=True,
+                            http_service=http,
+                            policy_service=policy,
+                            data_dir=data_dir,
+                        )
+                    else:
+                        doc = eng.get_documentation_data(
+                            clean,
+                            concise=True,
+                            allow_network=True,
+                            http_service=http,
+                            policy_service=policy,
+                            data_dir=data_dir,
+                        )
+                    if doc.get("ok"):
+                        return redact_text_with_service(
+                            eng.render_documentation_markdown(doc, concise=True),
+                            redaction,
+                        )
+
+                sem = eng.semantic_search_data(
+                    clean, max_results=5, policy_service=policy, data_dir=data_dir
+                )
+                return redact_text_with_service(
+                    eng.format_search_markdown(sem, semantic=True),
+                    redaction,
+                )
+            except PermissionError:
+                return None
 
         return await asyncio.to_thread(_resolve)
 
 
-context_refs_plugin.provider(AppleDocsContextReferenceProvider())
+def create_context_reference_provider(
+    services: Services,
+) -> AppleDocsContextReferenceProvider:
+    """Provider factory bound to the active profile's Hermes Services."""
+    return AppleDocsContextReferenceProvider(services=services)
+
+
+context_refs_plugin.provider(create_context_reference_provider)

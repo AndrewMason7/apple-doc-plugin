@@ -1,7 +1,7 @@
 """
 Pure-Python Offline & Hybrid Apple Developer Documentation Engine for Hermes Agent.
 
-Provides sub-5ms read-only SQLite FTS5 search over 95,899 Apple SDK symbols,
+Provides sub-5ms read-only SQLite FTS5 search over 118,255 Apple SDK symbols,
 Cross-Framework Idiom Expansion (React / Web CSS / Android Kotlin -> SwiftUI & Swift 6),
 Behavioral Intent Reciprocal Rank Fusion (RRF, k=60), Swift/Xcode Compiler Diagnostic
 Grounding, and optional Apple DocC JSON AST extraction (https://developer.apple.com).
@@ -16,13 +16,20 @@ import concurrent.futures
 import contextlib
 import copy
 import difflib
+import gzip
+import hashlib
+import io
+import ipaddress
 import json
 import logging
 import os
 import re
+import socket
 import sqlite3
+import tempfile
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -43,6 +50,10 @@ DOCC_WEB_BASE = "https://developer.apple.com"
 _DOCC_PATH_RE = re.compile(r"^[a-z0-9][a-z0-9/_.-]*$")
 _BACKTICK_RUN_RE = re.compile(r"`+")
 _DIRECTIVE_RE = re.compile(r"::apple-doc\s*\{", re.IGNORECASE)
+_SAFE_COMPILER_BINARIES = frozenset({"swift", "swiftc", "xcodebuild"})
+_MAX_DOCC_RESPONSE_BYTES = 2 * 1024 * 1024
+_CORPUS_SHARD_NAME_RE = re.compile(r"^symbols-[0-9]{2,4}\.jsonl\.gz$")
+_MAX_SHARD_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 _FTS_STOP_WORDS = frozenset({
     "the", "a", "an", "to", "of", "in", "for", "on", "with", "how",
     "is", "are", "do", "i", "it", "my", "get", "use", "and", "or",
@@ -422,10 +433,91 @@ def _escape_md_link_dest(url: str) -> str:
     )
 
 
+def _strip_invisible_text(text: str) -> str:
+    """Strip C0/C1 control (Cc) and Unicode format/bidi/zero-width (Cf) characters except LF/TAB."""
+    if not text:
+        return ""
+    return "".join(
+        ch
+        for ch in text
+        if ch in ("\n", "\t") or unicodedata.category(ch) not in ("Cc", "Cf")
+    )
+
+
 def _neutralize_directives(text: str) -> str:
     if not text:
         return ""
-    return _DIRECTIVE_RE.sub("apple-doc{", text)
+    cleaned = _strip_invisible_text(text)
+    return _DIRECTIVE_RE.sub("apple-doc{", cleaned)
+
+
+def _sanitize_command_label(command: str) -> str:
+    """Return a safe compiler executable label without echoing CLI arguments or inline env vars."""
+    raw = (command or "").strip()
+    if not raw:
+        return "swift"
+    for token in re.split(r"[\s;&|]+", raw):
+        base = os.path.basename(token.strip("'\"")).lower()
+        if base in _SAFE_COMPILER_BINARIES:
+            return base
+    return "swift"
+
+
+def _is_confined_path(candidate: Path, root: Path) -> bool:
+    """Verify *candidate* stays inside *root* after resolving every symlink via os.path.realpath()."""
+    try:
+        real_root = Path(os.path.realpath(str(root)))
+        real_candidate = Path(os.path.realpath(str(candidate)))
+        return real_candidate.is_relative_to(real_root)
+    except OSError:
+        return False
+
+
+def _verify_public_host_ip(host: str, port: int = 443) -> bool:
+    """Fail closed unless every resolved address for *host* is globally routable (SSRF guard)."""
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            return False
+        try:
+            ip = ipaddress.ip_address(sockaddr[0])
+        except ValueError:
+            return False
+        if not ip.is_global:
+            return False
+    return True
+
+
+def redact_text_with_service(text: str, redaction_service: Any = None) -> str:
+    """Run text through Hermes's RedactionService when available."""
+    if not text or redaction_service is None:
+        return text
+    redact_fn = getattr(redaction_service, "redact", None)
+    if callable(redact_fn):
+        try:
+            return str(redact_fn(text))
+        except Exception:
+            _logger.debug("RedactionService.redact failed", exc_info=True)
+    return text
+
+
+def redact_value_with_service(value: Any, redaction_service: Any = None) -> Any:
+    """Run a JSON-compatible dict/list through Hermes's RedactionService.redact_value when available."""
+    if redaction_service is None:
+        return value
+    redact_val = getattr(redaction_service, "redact_value", None)
+    if callable(redact_val):
+        try:
+            return redact_val(value)
+        except Exception:
+            _logger.debug("RedactionService.redact_value failed", exc_info=True)
+    return value
 
 
 def _code_fence(code: str, lang: str = "") -> str:
@@ -673,13 +765,21 @@ def expand_idioms(query: str) -> Dict[str, Any]:
 class AppleDocsNativeEngine:
     """Thread-safe, sub-5ms Python SQLite FTS5 + DocC engine."""
 
-    def __init__(self, root_dir: Optional[Path] = None, db_path: Optional[Path] = None) -> None:
+    def __init__(
+        self,
+        root_dir: Optional[Path] = None,
+        db_path: Optional[Path] = None,
+        data_dir: Optional[Path] = None,
+    ) -> None:
         self._custom_root = root_dir is not None
         self.root_dir = (root_dir or Path(__file__).resolve().parent).resolve()
         self._explicit_db_path = Path(db_path).resolve() if db_path else None
+        self._default_data_dir = Path(data_dir) if data_dir is not None else None
         self._docc_cache: "collections.OrderedDict[str, Dict[str, Any]]" = collections.OrderedDict()
         self._docc_neg_cache: "collections.OrderedDict[str, float]" = collections.OrderedDict()
         self._cache_lock = threading.Lock()
+        self._build_lock = threading.Lock()
+        self._verified_materialized: Dict[str, Tuple[str, int, int]] = {}
         self._stats_cache: Optional[Tuple[Tuple[str, int, int, int], float, Dict[str, Any]]] = None
         self._primary_titles_cache: Optional[Tuple[Tuple[str, int, int, int], List[str], Dict[str, str]]] = None
         self._http_pool: Optional[concurrent.futures.ThreadPoolExecutor] = None
@@ -687,6 +787,11 @@ class AppleDocsNativeEngine:
         self._conns_lock = threading.Lock()
         self._conns: Dict[int, Tuple[Tuple[int, str, int, int, int], sqlite3.Connection]] = {}
         self._conn_generation = 0
+
+    def set_default_data_dir(self, data_dir: Optional[Path]) -> None:
+        """Bind Hermes's per-plugin `services.data_dir` without performing any disk I/O."""
+        with self._build_lock:
+            self._default_data_dir = Path(data_dir) if data_dir is not None else None
 
     @staticmethod
     def _is_readable_file(path: Path) -> bool:
@@ -697,42 +802,369 @@ class AppleDocsNativeEngine:
 
     @property
     def db_path(self) -> Path:
-        if self._explicit_db_path is not None and self._is_readable_file(self._explicit_db_path):
+        if self._explicit_db_path is not None:
             return self._explicit_db_path
 
-        if self._explicit_db_path is None:
-            env_raw = (os.environ.get("APPLE_DOCS_DB_PATH") or "").strip()
-            if env_raw:
-                expanded = env_raw.replace("${extensionPath}", str(self.root_dir))
-                env_path = Path(expanded).expanduser()
-                if not env_path.is_absolute():
-                    env_path = (self.root_dir / env_path).resolve()
-                if self._is_readable_file(env_path):
-                    return env_path
-
+        # Strictly confined to this plugin's own data/ directory (no ambient os.environ reads
+        # and no probes outside the plugin directory — Catalog Rules 11 & 13).
         runtime_db = self.root_dir / "data" / "apple-docs.runtime.db"
-        if self._is_readable_file(runtime_db):
+        if _is_confined_path(runtime_db, self.root_dir) and self._is_readable_file(runtime_db):
             return runtime_db
 
-        xdg_env = (os.environ.get("XDG_CACHE_HOME") or "").strip()
-        if not self._custom_root or xdg_env or (self.root_dir / "data").exists():
-            base_cache = Path(xdg_env).expanduser() if xdg_env else (Path.home() / ".cache")
-            xdg_runtime = base_cache / "apple-docs" / "apple-docs.runtime.db"
-            if self._is_readable_file(xdg_runtime):
-                return xdg_runtime
+        local_seed = self.root_dir / "data" / "apple-docs.db"
+        if local_seed.is_symlink() or local_seed.exists():
+            return local_seed
 
-        return self.root_dir / "data" / "apple-docs.db"
+        if (self.root_dir / "data" / "corpus.manifest.json").is_file():
+            return self._resolve_cache_dir() / "apple-docs.db"
+
+        return local_seed
+
+    def _resolve_cache_dir(self, data_dir: Optional[Path] = None) -> Path:
+        """Return the writable per-plugin cache directory (never the read-only install tree)."""
+        if data_dir is not None:
+            return Path(data_dir)
+        if self._default_data_dir is not None:
+            return self._default_data_dir
+        return Path(tempfile.gettempdir()) / "apple-doc-plugin-cache"
+
+    def _read_corpus_manifest(self, *, policy_service: Any = None) -> Optional[Dict[str, Any]]:
+        manifest_path = self.root_dir / "data" / "corpus.manifest.json"
+        if not manifest_path.is_symlink() and not manifest_path.exists():
+            return None
+        if not _is_confined_path(manifest_path, self.root_dir):
+            raise PermissionError("Apple Docs corpus manifest escapes the plugin directory.")
+        real_manifest = Path(os.path.realpath(str(manifest_path)))
+        if not real_manifest.is_file():
+            return None
+        if policy_service is not None:
+            check_read = getattr(policy_service, "check_read", None)
+            if callable(check_read):
+                refusal = check_read(str(real_manifest))
+                if refusal is not None:
+                    raise PermissionError(str(refusal))
+        raw = json.loads(real_manifest.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or raw.get("formatVersion") != 1:
+            raise ValueError("Unsupported Apple Docs corpus manifest format.")
+        corpus_sha = str(raw.get("corpusSha256") or "").strip()
+        shards = raw.get("shards")
+        if not corpus_sha or not isinstance(shards, list) or not shards:
+            raise ValueError("Apple Docs corpus manifest is missing shard metadata.")
+        for entry in shards:
+            if not isinstance(entry, dict):
+                raise ValueError("Invalid shard entry in Apple Docs corpus manifest.")
+            fname = str(entry.get("file") or "")
+            if not _CORPUS_SHARD_NAME_RE.fullmatch(fname):
+                raise ValueError(f"Invalid shard filename in corpus manifest: {fname!r}")
+            if not str(entry.get("sha256") or "").strip():
+                raise ValueError(f"Missing sha256 for shard {fname!r}")
+        return raw
+
+    @staticmethod
+    def _read_db_corpus_sha(db_file: Path) -> Optional[str]:
+        if not db_file.is_file():
+            return None
+        conn: Optional[sqlite3.Connection] = None
+        try:
+            uri = f"file:{urllib.parse.quote(str(db_file))}?mode=ro"
+            conn = sqlite3.connect(uri, uri=True, timeout=2.0)
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key = 'corpus_sha256'"
+            ).fetchone()
+            return str(row[0]) if row and row[0] else None
+        except sqlite3.Error:
+            return None
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+    def _build_sqlite_from_corpus(
+        self,
+        manifest: Dict[str, Any],
+        real_cache_dir: Path,
+        target: Path,
+        *,
+        policy_service: Any = None,
+    ) -> None:
+        """Atomically materialize the read-only SQLite FTS5 cache inside `real_cache_dir`."""
+        tmp_path = real_cache_dir / f"apple-docs.db.{os.getpid()}.{threading.get_ident()}.tmp"
+        if not _is_confined_path(tmp_path, real_cache_dir) or not _is_confined_path(
+            target, real_cache_dir
+        ):
+            raise PermissionError("Apple Docs cache target escapes plugin data directory.")
+
+        if policy_service is not None:
+            check_write = getattr(policy_service, "check_write", None)
+            if callable(check_write):
+                for dest in (tmp_path, target):
+                    refusal = check_write(str(dest))
+                    if refusal is not None:
+                        raise PermissionError(str(refusal))
+
+        data_root = self.root_dir / "data"
+        rows: List[Tuple[Any, ...]] = []
+        for entry in manifest["shards"]:
+            shard_path = data_root / str(entry["file"])
+            if not _is_confined_path(shard_path, data_root):
+                raise PermissionError(f"Shard {entry['file']!r} escapes plugin data directory.")
+            real_shard = Path(os.path.realpath(str(shard_path)))
+            if policy_service is not None:
+                check_read = getattr(policy_service, "check_read", None)
+                if callable(check_read):
+                    refusal = check_read(str(real_shard))
+                    if refusal is not None:
+                        raise PermissionError(str(refusal))
+            compressed = real_shard.read_bytes()
+            actual_sha = hashlib.sha256(compressed).hexdigest()
+            if actual_sha != str(entry["sha256"]):
+                raise ValueError(
+                    f"SHA-256 mismatch for {entry['file']}: expected {entry['sha256']}, got {actual_sha}"
+                )
+            with gzip.GzipFile(fileobj=io.BytesIO(compressed), mode="rb") as gz:
+                raw = gz.read(_MAX_SHARD_UNCOMPRESSED_BYTES + 1)
+                if len(raw) > _MAX_SHARD_UNCOMPRESSED_BYTES:
+                    raise ValueError(f"Shard {entry['file']} exceeds uncompressed size cap.")
+            for line in raw.decode("utf-8").splitlines():
+                if not line:
+                    continue
+                rec = json.loads(line)
+                rows.append((
+                    str(rec[0]),
+                    str(rec[1]),
+                    str(rec[2]),
+                    str(rec[3]),
+                    str(rec[4] or ""),
+                    str(rec[5]),
+                    str(rec[6] or "[]"),
+                    int(rec[7] or 0),
+                ))
+
+        real_cache_dir.mkdir(parents=True, exist_ok=True)
+        conn: Optional[sqlite3.Connection] = None
+        try:
+            conn = sqlite3.connect(str(tmp_path), timeout=10.0)
+            conn.executescript(
+                """
+                PRAGMA synchronous = OFF;
+                PRAGMA journal_mode = MEMORY;
+                PRAGMA temp_store = MEMORY;
+
+                CREATE TABLE meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT
+                );
+
+                CREATE TABLE symbols (
+                    id TEXT PRIMARY KEY,
+                    framework TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    abstract TEXT,
+                    path TEXT NOT NULL,
+                    platforms TEXT,
+                    is_primary_type INTEGER DEFAULT 0
+                );
+
+                CREATE TABLE semantic_items (
+                    id TEXT PRIMARY KEY,
+                    framework TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    embedding BLOB NOT NULL,
+                    media_url TEXT,
+                    media_type TEXT
+                );
+
+                CREATE VIRTUAL TABLE symbols_fts USING fts5(
+                    title,
+                    framework,
+                    kind,
+                    abstract,
+                    content='symbols',
+                    content_rowid='rowid',
+                    tokenize='unicode61 remove_diacritics 2'
+                );
+                """
+            )
+            conn.executemany(
+                "INSERT INTO symbols (id, framework, title, kind, abstract, path, platforms, is_primary_type) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                rows,
+            )
+            conn.executescript(
+                """
+                INSERT INTO symbols_fts(symbols_fts) VALUES ('rebuild');
+
+                CREATE TRIGGER symbols_ai AFTER INSERT ON symbols BEGIN
+                    INSERT INTO symbols_fts(rowid, title, framework, kind, abstract)
+                    VALUES (new.rowid, new.title, new.framework, new.kind, new.abstract);
+                END;
+
+                CREATE TRIGGER symbols_ad AFTER DELETE ON symbols BEGIN
+                    INSERT INTO symbols_fts(symbols_fts, rowid, title, framework, kind, abstract)
+                    VALUES('delete', old.rowid, old.title, old.framework, old.kind, old.abstract);
+                END;
+
+                CREATE TRIGGER symbols_au AFTER UPDATE ON symbols BEGIN
+                    INSERT INTO symbols_fts(symbols_fts, rowid, title, framework, kind, abstract)
+                    VALUES('delete', old.rowid, old.title, old.framework, old.kind, old.abstract);
+                    INSERT INTO symbols_fts(rowid, title, framework, kind, abstract)
+                    VALUES (new.rowid, new.title, new.framework, new.kind, new.abstract);
+                END;
+
+                CREATE INDEX idx_symbols_path ON symbols(path);
+                """
+            )
+            meta_rows = [
+                ("built_at", str(manifest.get("builtAt") or "")),
+                ("repaired_at", str(manifest.get("repairedAt") or "")),
+                ("frameworks", json.dumps(manifest.get("frameworks") or [])),
+                ("has_embeddings", "false"),
+                ("semantic_item_count", "0"),
+                ("symbol_count", str(len(rows))),
+                ("corpus_sha256", str(manifest["corpusSha256"])),
+            ]
+            conn.executemany("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", meta_rows)
+            conn.commit()
+            conn.close()
+            conn = None
+
+            for sidecar_suffix in ("-wal", "-shm"):
+                sidecar = Path(f"{target}{sidecar_suffix}")
+                if sidecar.exists() and not sidecar.is_symlink() and _is_confined_path(sidecar, real_cache_dir):
+                    try:
+                        sidecar.unlink()
+                    except OSError:
+                        pass
+            os.replace(tmp_path, target)
+        except Exception:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+            raise
+
+    def _resolve_active_db(
+        self,
+        *,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
+    ) -> Path:
+        """Return a ready-to-read SQLite path, lazily materializing from plain-text shards on first query."""
+        if self._explicit_db_path is not None:
+            return self._check_db_access(self._explicit_db_path, policy_service=policy_service)
+
+        runtime_db = self.root_dir / "data" / "apple-docs.runtime.db"
+        if _is_confined_path(runtime_db, self.root_dir) and self._is_readable_file(runtime_db):
+            return self._check_db_access(runtime_db, policy_service=policy_service)
+
+        local_seed = self.root_dir / "data" / "apple-docs.db"
+        if local_seed.is_symlink() or local_seed.exists():
+            return self._check_db_access(local_seed, policy_service=policy_service)
+
+        manifest = self._read_corpus_manifest(policy_service=policy_service)
+        if manifest is None:
+            return self._check_db_access(local_seed, policy_service=policy_service)
+
+        cache_dir = self._resolve_cache_dir(data_dir)
+        real_cache_dir = Path(os.path.realpath(str(cache_dir)))
+        target = real_cache_dir / "apple-docs.db"
+        if not _is_confined_path(target, real_cache_dir):
+            raise PermissionError("Apple Docs cache path escapes plugin data directory.")
+
+        corpus_sha = str(manifest["corpusSha256"])
+        target_key = str(target)
+
+        if target.is_file():
+            if policy_service is not None:
+                check_read = getattr(policy_service, "check_read", None)
+                if callable(check_read):
+                    refusal = check_read(target_key)
+                    if refusal is not None:
+                        raise PermissionError(str(refusal))
+            st = target.stat()
+            cached = self._verified_materialized.get(target_key)
+            if cached == (corpus_sha, st.st_mtime_ns, st.st_size):
+                return target
+
+        with self._build_lock:
+            if target.is_file():
+                if policy_service is not None:
+                    check_read = getattr(policy_service, "check_read", None)
+                    if callable(check_read):
+                        refusal = check_read(target_key)
+                        if refusal is not None:
+                            raise PermissionError(str(refusal))
+                if self._read_db_corpus_sha(target) == corpus_sha:
+                    st = target.stat()
+                    self._verified_materialized[target_key] = (corpus_sha, st.st_mtime_ns, st.st_size)
+                    return target
+
+            self._build_sqlite_from_corpus(
+                manifest,
+                real_cache_dir,
+                target,
+                policy_service=policy_service,
+            )
+            if policy_service is not None:
+                check_read = getattr(policy_service, "check_read", None)
+                if callable(check_read):
+                    refusal = check_read(target_key)
+                    if refusal is not None:
+                        raise PermissionError(str(refusal))
+            st = target.stat()
+            self._verified_materialized[target_key] = (corpus_sha, st.st_mtime_ns, st.st_size)
+            return target
+
+    def _display_db_path(self, target: Path) -> str:
+        """Return a safe relative or logical DB path without exposing local home directories."""
+        try:
+            real_target = Path(os.path.realpath(str(target)))
+            real_root = Path(os.path.realpath(str(self.root_dir)))
+            if real_target.is_relative_to(real_root):
+                return real_target.relative_to(real_root).as_posix()
+        except OSError:
+            pass
+        return f"plugin-data/{target.name}"
+
+    def _check_db_access(self, target: Path, policy_service: Any = None) -> Path:
+        """Enforce realpath symlink confinement and Hermes PolicyService.check_read before DB I/O."""
+        if self._explicit_db_path is None and not _is_confined_path(target, self.root_dir):
+            raise PermissionError("Apple Docs SQLite index path escapes the plugin directory.")
+        resolved = Path(os.path.realpath(str(target)))
+        if policy_service is not None:
+            check_read = getattr(policy_service, "check_read", None)
+            if callable(check_read):
+                refusal = check_read(str(resolved))
+                if refusal is not None:
+                    raise PermissionError(str(refusal))
+        return resolved
 
     @staticmethod
     def _db_fingerprint(target: Path) -> Tuple[str, int, int, int]:
         st = target.stat()
         return (str(target), st.st_mtime_ns, st.st_size, st.st_ino)
 
-    def _get_connection(self) -> sqlite3.Connection:
-        target = self.db_path
-        if not target.exists():
-            raise FileNotFoundError(f"Apple Docs SQLite index not found at {target}")
-        fp = self._db_fingerprint(target)
+    def _get_connection(
+        self,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
+    ) -> sqlite3.Connection:
+        resolved = self._resolve_active_db(policy_service=policy_service, data_dir=data_dir)
+        if not resolved.is_file():
+            raise FileNotFoundError(f"Apple Docs SQLite index not found ({self._display_db_path(resolved)})")
+        fp = self._db_fingerprint(resolved)
         with self._conns_lock:
             gen = self._conn_generation
         key = (gen, *fp)
@@ -749,7 +1181,7 @@ class AppleDocsNativeEngine:
             except Exception:
                 pass
 
-        uri = f"file:{urllib.parse.quote(str(target))}?mode=ro"
+        uri = f"file:{urllib.parse.quote(str(resolved))}?mode=ro"
         conn = sqlite3.connect(uri, uri=True, timeout=5.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         self._local.conn_entry = (key, conn)
@@ -772,8 +1204,12 @@ class AppleDocsNativeEngine:
         return conn
 
     @contextlib.contextmanager
-    def _connect(self) -> Any:
-        conn = self._get_connection()
+    def _connect(
+        self,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
+    ) -> Any:
+        conn = self._get_connection(policy_service=policy_service, data_dir=data_dir)
         try:
             yield conn
         except sqlite3.DatabaseError:
@@ -804,6 +1240,9 @@ class AppleDocsNativeEngine:
 
     def close(self) -> None:
         """Shut down HTTP worker pool, close all tracked SQLite connections, and clear caches."""
+        with self._build_lock:
+            self._verified_materialized.clear()
+
         with self._cache_lock:
             pool = self._http_pool
             self._http_pool = None
@@ -844,10 +1283,15 @@ class AppleDocsNativeEngine:
             cloned["frameworks"] = [dict(fw) for fw in stats["frameworks"]]
         return cloned
 
-    def get_index_stats(self) -> Dict[str, Any]:
+    def get_index_stats(
+        self,
+        *,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
+    ) -> Dict[str, Any]:
         t0 = time.perf_counter()
-        target = self.db_path
-        if not target.exists():
+        resolved = self._resolve_active_db(policy_service=policy_service, data_dir=data_dir)
+        if not resolved.is_file():
             return {
                 "ok": False,
                 "version": PLUGIN_VERSION,
@@ -861,13 +1305,13 @@ class AppleDocsNativeEngine:
                 "idiomCount": len(CROSS_FRAMEWORK_IDIOMS),
                 "compilerRuleCount": len(SWIFT_COMPILER_MIGRATIONS),
                 "latencyMs": 0.0,
-                "dbPath": str(target),
+                "dbFile": self._display_db_path(resolved),
                 "dbSizeMb": 0.0,
                 "dbMode": "read-only",
                 "ftsHealthy": False,
             }
 
-        fp = self._db_fingerprint(target)
+        fp = self._db_fingerprint(resolved)
         now = time.monotonic()
         with self._cache_lock:
             if (
@@ -878,12 +1322,12 @@ class AppleDocsNativeEngine:
                 return self._clone_stats(self._stats_cache[2])
 
         try:
-            db_size_mb = round(os.path.getsize(target) / (1024 * 1024), 1)
+            db_size_mb = round(os.path.getsize(resolved) / (1024 * 1024), 1)
         except OSError:
             db_size_mb = 0.0
 
         fts_healthy = False
-        with self._connect() as conn:
+        with self._connect(policy_service=policy_service, data_dir=data_dir) as conn:
             meta = {
                 r["key"]: r["value"]
                 for r in conn.execute("SELECT key, value FROM meta").fetchall()
@@ -928,13 +1372,18 @@ class AppleDocsNativeEngine:
             self._stats_cache = (fp, time.monotonic(), stats)
         return self._clone_stats(stats)
 
-    def format_version_markdown(self) -> str:
+    def format_version_markdown(
+        self,
+        *,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
+    ) -> str:
         """Concise engine identity: version, runtime mode, surfaces, latency.
 
         Deliberately does NOT duplicate `index_info`'s per-framework SQLite
         breakdown — `get_version` is the cheap "what am I talking to" probe.
         """
-        st = self.get_index_stats()
+        st = self.get_index_stats(policy_service=policy_service, data_dir=data_dir)
         fw_all = st.get("frameworks", [])
         indexed = [f for f in fw_all if int(f.get("symbolCount") or 0) >= INDEXED_FRAMEWORK_MIN_SYMBOLS]
         cross_ref = [f for f in fw_all if int(f.get("symbolCount") or 0) < INDEXED_FRAMEWORK_MIN_SYMBOLS]
@@ -945,7 +1394,12 @@ class AppleDocsNativeEngine:
         if st.get("ok"):
             try:
                 probe_t0 = time.perf_counter()
-                warm = self.search_symbols_data("NavigationSplitView", max_results=1)
+                warm = self.search_symbols_data(
+                    "NavigationSplitView",
+                    max_results=1,
+                    policy_service=policy_service,
+                    data_dir=data_dir,
+                )
                 probe_ms = round((time.perf_counter() - probe_t0) * 1000, 2)
                 probe_hit = warm["results"][0]["title"] if warm.get("results") else "no hit"
             except (sqlite3.Error, FileNotFoundError) as err:
@@ -974,13 +1428,19 @@ class AppleDocsNativeEngine:
             f"- **Index Built At:** `{st.get('builtAt') or 'bundled'}`\n"
         )
 
-    def _schema_snapshot(self) -> Dict[str, Any]:
-        """Read-only facts about the shipped SQLite file used by `index_info`."""
-        target = self.db_path
+    def _schema_snapshot(
+        self,
+        *,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
+    ) -> Dict[str, Any]:
+        """Read-only facts about the materialized SQLite file used by `index_info`."""
+        resolved = self._resolve_active_db(policy_service=policy_service, data_dir=data_dir)
+        display_path = self._display_db_path(resolved)
         snapshot: Dict[str, Any] = {
-            "dbPath": str(target),
+            "dbPath": display_path,
             "dbMode": "read-only",
-            "dbSizeMb": round(target.stat().st_size / (1024 * 1024), 2) if target.exists() else 0.0,
+            "dbSizeMb": round(resolved.stat().st_size / (1024 * 1024), 2) if resolved.is_file() else 0.0,
             "tables": [],
             "fts5": False,
             "fts5Docs": 0,
@@ -989,11 +1449,11 @@ class AppleDocsNativeEngine:
             "metaSymbolCount": 0,
             "error": "",
         }
-        if not target.exists():
-            snapshot["error"] = f"index file missing at {target}"
+        if not resolved.is_file():
+            snapshot["error"] = f"index file missing ({display_path})"
             return snapshot
         try:
-            with self._connect() as conn:
+            with self._connect(policy_service=policy_service, data_dir=data_dir) as conn:
                 names = [
                     r["name"]
                     for r in conn.execute(
@@ -1030,10 +1490,15 @@ class AppleDocsNativeEngine:
             snapshot["error"] = f"index probe failed: {err}"
         return snapshot
 
-    def format_index_info_markdown(self) -> str:
+    def format_index_info_markdown(
+        self,
+        *,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
+    ) -> str:
         """Detailed SQLite index breakdown: path, schema, FTS5, per-framework counts, vectors."""
-        st = self.get_index_stats()
-        schema = self._schema_snapshot()
+        st = self.get_index_stats(policy_service=policy_service, data_dir=data_dir)
+        schema = self._schema_snapshot(policy_service=policy_service, data_dir=data_dir)
         fw_all = list(st.get("frameworks", []))
         indexed = [f for f in fw_all if int(f.get("symbolCount") or 0) >= INDEXED_FRAMEWORK_MIN_SYMBOLS]
         cross_ref = [f for f in fw_all if int(f.get("symbolCount") or 0) < INDEXED_FRAMEWORK_MIN_SYMBOLS]
@@ -1107,9 +1572,15 @@ class AppleDocsNativeEngine:
         return "\n".join(lines)
 
     def discover_technologies_data(
-        self, query: str = "", page: int = 1, page_size: int = 25
+        self,
+        query: str = "",
+        page: int = 1,
+        page_size: int = 25,
+        *,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
     ) -> Dict[str, Any]:
-        st = self.get_index_stats()
+        st = self.get_index_stats(policy_service=policy_service, data_dir=data_dir)
         fws = st.get("frameworks", [])
         q = (query or "").strip().lower()
         if q:
@@ -1126,8 +1597,22 @@ class AppleDocsNativeEngine:
             "technologies": sliced,
         }
 
-    def format_discover_markdown(self, query: str = "", page: int = 1, page_size: int = 25) -> str:
-        data = self.discover_technologies_data(query=query, page=page, page_size=page_size)
+    def format_discover_markdown(
+        self,
+        query: str = "",
+        page: int = 1,
+        page_size: int = 25,
+        *,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
+    ) -> str:
+        data = self.discover_technologies_data(
+            query=query,
+            page=page,
+            page_size=page_size,
+            policy_service=policy_service,
+            data_dir=data_dir,
+        )
         lines = [
             f"# Indexed Apple Frameworks ({data['total']} matching · {data['totalSymbols']:,} total symbols)",
             "",
@@ -1186,6 +1671,9 @@ class AppleDocsNativeEngine:
         platform: Optional[str] = None,
         symbol_type: Optional[str] = None,
         max_results: int = 20,
+        *,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
     ) -> Dict[str, Any]:
         t0 = time.perf_counter()
         raw_q = (query or "").strip()
@@ -1201,7 +1689,7 @@ class AppleDocsNativeEngine:
         results: List[Dict[str, Any]] = []
         seen_ids: set[str] = set()
 
-        with self._connect() as conn:
+        with self._connect(policy_service=policy_service, data_dir=data_dir) as conn:
             if has_wildcard:
                 like_pat = raw_q.replace("%", "\\%").replace("_", "\\_").replace("*", "%").replace("?", "_")
                 sql = f"""
@@ -1305,6 +1793,9 @@ class AppleDocsNativeEngine:
         platform: Optional[str] = None,
         symbol_type: Optional[str] = None,
         max_results: int = 20,
+        *,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
     ) -> Dict[str, Any]:
         """Hybrid Cross-Framework Idiom + Behavioral Intent + FTS5 Reciprocal Rank Fusion (k=60)."""
         t0 = time.perf_counter()
@@ -1327,6 +1818,8 @@ class AppleDocsNativeEngine:
                     platform=platform,
                     symbol_type=symbol_type,
                     max_results=8,
+                    policy_service=policy_service,
+                    data_dir=data_dir,
                 )
                 weight = 1.35 if rank_group_idx < 3 else 1.0
                 for idx, item in enumerate(sub["results"]):
@@ -1341,6 +1834,8 @@ class AppleDocsNativeEngine:
             platform=platform,
             symbol_type=symbol_type,
             max_results=limit * 2,
+            policy_service=policy_service,
+            data_dir=data_dir,
         )
         for idx, item in enumerate(lex["results"]):
             sid = item["id"]
@@ -1391,10 +1886,10 @@ class AppleDocsNativeEngine:
         }
 
     def format_search_markdown(self, data: Dict[str, Any], semantic: bool = False) -> str:
-        q = data.get("query", "")
+        q = _inline_code(_truncate_text(str(data.get("query") or ""), 200))
         results = data.get("results", [])
         lines = [
-            f"# Apple Documentation {'Semantic / Idiom' if semantic else 'Symbol'} Search: `{q}`",
+            f"# Apple Documentation {'Semantic / Idiom' if semantic else 'Symbol'} Search: {q}",
             f"**Search Mode:** `{data.get('mode')}` · **Matches:** {len(results)} · **Latency:** `{data.get('latencyMs', 0)} ms`",
             '**Inspect any result:** `get_documentation({ "path": "<path>", "framework": "<framework>" })`',
             "",
@@ -1438,9 +1933,11 @@ class AppleDocsNativeEngine:
         return out
 
     def _get_primary_title_index(
-        self, conn: sqlite3.Connection
+        self,
+        conn: sqlite3.Connection,
+        resolved_db: Path,
     ) -> Tuple[List[str], Dict[str, str]]:
-        fp = self._db_fingerprint(self.db_path)
+        fp = self._db_fingerprint(resolved_db)
         with self._cache_lock:
             if self._primary_titles_cache is not None and self._primary_titles_cache[0] == fp:
                 return self._primary_titles_cache[1], self._primary_titles_cache[2]
@@ -1475,7 +1972,14 @@ class AppleDocsNativeEngine:
             [clean_path, *fw_params],
         ).fetchone()
 
-    def resolve_symbol(self, path_or_title: str, framework: Optional[str] = None) -> Dict[str, Any]:
+    def resolve_symbol(
+        self,
+        path_or_title: str,
+        framework: Optional[str] = None,
+        *,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
+    ) -> Dict[str, Any]:
         raw = (path_or_title or "").strip()
         if not raw:
             return {"status": "empty"}
@@ -1491,7 +1995,8 @@ class AppleDocsNativeEngine:
         fw_clause = " AND LOWER(framework) = LOWER(?)" if framework else ""
         fw_params = [framework.strip()] if framework else []
 
-        with self._connect() as conn:
+        resolved_db = self._resolve_active_db(policy_service=policy_service, data_dir=data_dir)
+        with self._connect(policy_service=policy_service, data_dir=data_dir) as conn:
             if norm_path.startswith("/"):
                 row = self._lookup_path_row(conn, norm_path.rstrip("/"), fw_clause, fw_params)
                 if row:
@@ -1558,9 +2063,15 @@ class AppleDocsNativeEngine:
                         cands.append(self._row_to_item(r, source="candidate"))
                 return {"status": "ambiguous", "candidates": cands[:6]}
 
-            fts_fallback = self.search_symbols_data(clean_title, framework=framework, max_results=5)["results"]
+            fts_fallback = self.search_symbols_data(
+                clean_title,
+                framework=framework,
+                max_results=5,
+                policy_service=policy_service,
+                data_dir=data_dir,
+            )["results"]
             if not fts_fallback:
-                sample_titles, title_to_id = self._get_primary_title_index(conn)
+                sample_titles, title_to_id = self._get_primary_title_index(conn, resolved_db)
                 close = difflib.get_close_matches(clean_title, sample_titles, n=4, cutoff=0.65)
                 matched_ids = [title_to_id[ct] for ct in close if ct in title_to_id]
                 if matched_ids:
@@ -1579,10 +2090,40 @@ class AppleDocsNativeEngine:
 
             return {"status": "not_found", "suggestions": fts_fallback[:5]}
 
-    def _fetch_live_docc_json(self, doc_path: str) -> Optional[Dict[str, Any]]:
+    def _fetch_live_docc_json(
+        self,
+        doc_path: str,
+        *,
+        http_service: Any = None,
+        policy_service: Any = None,
+    ) -> Optional[Dict[str, Any]]:
         clean = _sanitize_docc_path(doc_path)
         if clean is None:
             return None
+
+        url = f"{DOCC_CDN_BASE}/{clean}.json"
+        parsed = urllib.parse.urlsplit(url)
+        if (
+            parsed.scheme != "https"
+            or parsed.hostname != "developer.apple.com"
+            or parsed.port is not None
+            or parsed.query
+            or parsed.fragment
+            or parsed.username
+            or parsed.password
+        ):
+            return None
+
+        # Honor the active profile's PolicyService.check_fetch BEFORE serving even cached
+        # external DocC payloads so profile website blocklists cannot be bypassed via cache.
+        if policy_service is not None:
+            check_fetch = getattr(policy_service, "check_fetch", None)
+            if callable(check_fetch):
+                try:
+                    if check_fetch(url) is not None:
+                        return None
+                except Exception:
+                    return None
 
         now = time.monotonic()
         with self._cache_lock:
@@ -1596,48 +2137,70 @@ class AppleDocsNativeEngine:
                     return None
                 self._docc_neg_cache.pop(clean, None)
 
-        url = f"{DOCC_CDN_BASE}/{clean}.json"
-        parsed = urllib.parse.urlsplit(url)
-        if (
-            parsed.scheme != "https"
-            or parsed.hostname != "developer.apple.com"
-            or parsed.query
-            or parsed.fragment
-            or parsed.username
-            or parsed.password
-        ):
-            return None
+        headers = {
+            "Accept": "application/json",
+            "Referer": "https://developer.apple.com/documentation",
+            "User-Agent": f"Hermes-AppleDocsPlugin/{PLUGIN_VERSION}",
+        }
 
-        req = urllib.request.Request(
-            url,
-            headers={
-                "Accept": "application/json",
-                "Referer": "https://developer.apple.com/documentation",
-                "User-Agent": f"Hermes-AppleDocsPlugin/{PLUGIN_VERSION}",
-            },
-        )
+        payload: Optional[Dict[str, Any]] = None
+        policy_refused = False
 
-        def _do_network_fetch() -> Optional[Dict[str, Any]]:
+        if http_service is not None and callable(getattr(http_service, "request", None)):
+            # Route strictly through Hermes SDK HttpService (host policy + connect-time SSRF guard
+            # + no redirects). Never fall back to raw urllib when HttpService is supplied.
             try:
-                with _DOCC_URL_OPENER.open(req, timeout=2.5) as resp:
-                    status = getattr(resp, "status", None)
-                    if status is None:
-                        status = resp.getcode()
-                    if status != 200:
-                        return None
-                    raw_bytes = resp.read(2 * 1024 * 1024)
-                    payload = json.loads(raw_bytes.decode("utf-8", errors="replace"))
-                    return payload if isinstance(payload, dict) else None
-            except Exception:
-                return None
+                resp = http_service.request("GET", url, headers=headers, timeout=2.5)
+                status = getattr(resp, "status", None)
+                body = getattr(resp, "body", b"")
+                if (
+                    status == 200
+                    and isinstance(body, (bytes, bytearray))
+                    and len(body) <= _MAX_DOCC_RESPONSE_BYTES
+                ):
+                    decoded = json.loads(bytes(body).decode("utf-8", errors="replace"))
+                    if isinstance(decoded, dict):
+                        payload = decoded
+            except Exception as exc:
+                reason = getattr(exc, "reason", None)
+                if reason == "refused" or isinstance(exc, RuntimeError):
+                    policy_refused = True
+                payload = None
+        else:
+            req = urllib.request.Request(url, headers=headers)
 
-        pool = self._get_http_pool()
-        future = pool.submit(_do_network_fetch)
-        try:
-            payload = future.result(timeout=3.0)
-        except Exception:
-            future.cancel()
-            payload = None
+            def _do_network_fetch() -> Optional[Dict[str, Any]]:
+                try:
+                    if not _verify_public_host_ip("developer.apple.com", 443):
+                        return None
+                    with _DOCC_URL_OPENER.open(req, timeout=2.5) as resp:
+                        status = getattr(resp, "status", None)
+                        if status is None:
+                            status = resp.getcode()
+                        if status != 200:
+                            return None
+                        raw_cl = resp.headers.get("Content-Length") if getattr(resp, "headers", None) else None
+                        if raw_cl is not None:
+                            try:
+                                if int(str(raw_cl).strip()) > _MAX_DOCC_RESPONSE_BYTES:
+                                    return None
+                            except ValueError:
+                                pass
+                        raw_bytes = resp.read(_MAX_DOCC_RESPONSE_BYTES + 1)
+                        if len(raw_bytes) > _MAX_DOCC_RESPONSE_BYTES:
+                            return None
+                        decoded = json.loads(raw_bytes.decode("utf-8", errors="replace"))
+                        return decoded if isinstance(decoded, dict) else None
+                except Exception:
+                    return None
+
+            pool = self._get_http_pool()
+            future = pool.submit(_do_network_fetch)
+            try:
+                payload = future.result(timeout=3.0)
+            except Exception:
+                future.cancel()
+                payload = None
 
         if isinstance(payload, dict):
             with self._cache_lock:
@@ -1647,11 +2210,12 @@ class AppleDocsNativeEngine:
                     self._docc_cache.popitem(last=False)
             return payload
 
-        with self._cache_lock:
-            self._docc_neg_cache[clean] = time.monotonic() + _DOCC_NEG_CACHE_TTL_SECONDS
-            self._docc_neg_cache.move_to_end(clean)
-            while len(self._docc_neg_cache) > _DOCC_NEG_CACHE_MAX_ENTRIES:
-                self._docc_neg_cache.popitem(last=False)
+        if not policy_refused:
+            with self._cache_lock:
+                self._docc_neg_cache[clean] = time.monotonic() + _DOCC_NEG_CACHE_TTL_SECONDS
+                self._docc_neg_cache.move_to_end(clean)
+                while len(self._docc_neg_cache) > _DOCC_NEG_CACHE_MAX_ENTRIES:
+                    self._docc_neg_cache.popitem(last=False)
         return None
 
     def get_documentation_data(
@@ -1660,9 +2224,18 @@ class AppleDocsNativeEngine:
         framework: Optional[str] = None,
         concise: bool = False,
         allow_network: bool = True,
+        *,
+        http_service: Any = None,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
     ) -> Dict[str, Any]:
         t0 = time.perf_counter()
-        res = self.resolve_symbol(path, framework=framework)
+        res = self.resolve_symbol(
+            path,
+            framework=framework,
+            policy_service=policy_service,
+            data_dir=data_dir,
+        )
         status = res.get("status")
         if status == "empty":
             return {"ok": False, "error": 'Error: A non-empty "path" parameter is required.'}
@@ -1680,7 +2253,13 @@ class AppleDocsNativeEngine:
             if framework else f"/documentation/{path.strip('/')}"
         )
 
-        docc = self._fetch_live_docc_json(target_path) if allow_network else None
+        docc = (
+            self._fetch_live_docc_json(
+                target_path, http_service=http_service, policy_service=policy_service
+            )
+            if allow_network
+            else None
+        )
         if not symbol and not docc:
             return {
                 "ok": False,
@@ -1688,6 +2267,10 @@ class AppleDocsNativeEngine:
                 "query": path,
                 "suggestions": res.get("suggestions", []),
             }
+
+        sanitized_target = _sanitize_docc_path(target_path)
+        canonical_path = f"/{sanitized_target}" if sanitized_target else target_path
+        safe_web_url = f"{DOCC_WEB_BASE}{canonical_path}" if sanitized_target else ""
 
         title = (
             (docc or {}).get("metadata", {}).get("title")
@@ -1773,17 +2356,17 @@ class AppleDocsNativeEngine:
 
         return {
             "ok": True,
-            "title": title,
-            "framework": fw_name,
-            "kind": kind,
-            "path": target_path,
-            "webUrl": f"{DOCC_WEB_BASE}{target_path}",
-            "abstract": abstract,
-            "platforms": platforms,
-            "declaration": declaration,
-            "deprecation": deprecation_md,
-            "parameters": parameters_md,
-            "discussion": discussion_md,
+            "title": _neutralize_directives(str(title)),
+            "framework": _neutralize_directives(str(fw_name)),
+            "kind": _neutralize_directives(str(kind)),
+            "path": canonical_path,
+            "webUrl": safe_web_url,
+            "abstract": _neutralize_directives(str(abstract)),
+            "platforms": [_neutralize_directives(str(p)) for p in platforms],
+            "declaration": _neutralize_directives(str(declaration)),
+            "deprecation": _neutralize_directives(str(deprecation_md)),
+            "parameters": [_neutralize_directives(str(p)) for p in parameters_md],
+            "discussion": _neutralize_directives(str(discussion_md)),
             "topics": topics,
             "source": "offline-db+docc-cdn" if docc else "offline-db",
             "latencyMs": round((time.perf_counter() - t0) * 1000, 2),
@@ -1890,18 +2473,35 @@ class AppleDocsNativeEngine:
         framework: Optional[str] = None,
         concise: bool = False,
         allow_network: bool = True,
+        *,
+        http_service: Any = None,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
     ) -> str:
         data = self.get_documentation_data(
-            path=path, framework=framework, concise=concise, allow_network=allow_network
+            path=path,
+            framework=framework,
+            concise=concise,
+            allow_network=allow_network,
+            http_service=http_service,
+            policy_service=policy_service,
+            data_dir=data_dir,
         )
         return self.render_documentation_markdown(data, concise=concise)
 
     def diagnose_compiler_output(
-        self, command: str = "", output: str = "", returncode: int = 1
+        self,
+        command: str = "",
+        output: str = "",
+        returncode: int = 1,
+        *,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
     ) -> Dict[str, Any]:
         """Extract deprecated/missing Apple symbols from Swift/Xcode build output and ground them."""
         t0 = time.perf_counter()
-        text = output or ""
+        safe_cmd = _sanitize_command_label(command)
+        text = _strip_invisible_text(output or "")
         if not text.strip():
             return {"matched": False, "findings": [], "annotation": "", "latencyMs": 0.0}
 
@@ -1916,7 +2516,12 @@ class AppleDocsNativeEngine:
         for sym in extracted[:5]:
             mig = SWIFT_COMPILER_MIGRATIONS.get(sym)
             if mig:
-                resolved = self.resolve_symbol(mig["lookup"], framework=mig.get("framework"))
+                resolved = self.resolve_symbol(
+                    mig["lookup"],
+                    framework=mig.get("framework"),
+                    policy_service=policy_service,
+                    data_dir=data_dir,
+                )
                 db_sym = resolved.get("symbol")
                 findings.append({
                     "symbol": sym,
@@ -1928,7 +2533,12 @@ class AppleDocsNativeEngine:
                     "docPath": db_sym["path"] if db_sym else f"/documentation/{mig['framework'].lower()}",
                 })
             else:
-                search_res = self.search_symbols_data(sym, max_results=3)["results"]
+                search_res = self.search_symbols_data(
+                    sym,
+                    max_results=3,
+                    policy_service=policy_service,
+                    data_dir=data_dir,
+                )["results"]
                 if search_res:
                     top = search_res[0]
                     # Only an exact/identifier-resolution hit may be presented as
@@ -1946,11 +2556,11 @@ class AppleDocsNativeEngine:
                         if is_exact
                         else f"Closest DocC match: {where} — related FTS5 hit, not a verified replacement."
                     )
-                    abstract = (top.get("abstract") or "").strip()
+                    abstract = _neutralize_directives((top.get("abstract") or "").strip())
                     findings.append({
                         "symbol": sym,
                         "kind": "docc-exact" if is_exact else "docc-suggestion",
-                        "replacement": f"{top['title']} ({top['framework']})",
+                        "replacement": _neutralize_directives(f"{top['title']} ({top['framework']})"),
                         "framework": top["framework"],
                         "reason": f"{head} {abstract}".strip() if abstract else head,
                         "fixSnippet": f'get_documentation({{ "path": "{top["path"]}", "framework": "{top["framework"]}" }})',
@@ -1968,28 +2578,33 @@ class AppleDocsNativeEngine:
 
         ann_lines = [
             "",
-            "─── [Apple DocC Grounding · Offline 95.9k Index] ───",
+            "─── [Apple DocC Grounding · Offline 118.3k Index] ───",
         ]
         for f in findings:
             kind = f.get("kind")
+            sym_safe = _neutralize_directives(str(f["symbol"]))
+            rep_safe = _neutralize_directives(str(f["replacement"]))
+            fw_safe = _neutralize_directives(str(f["framework"]))
+            path_safe = _neutralize_directives(str(f["docPath"]))
+            reason_safe = _neutralize_directives(str(f["reason"]))
             if kind == "migration":
                 head = (
-                    f"• `{f['symbol']}` -> **{f['replacement']}** "
-                    f"(Verified Migration · `{f['framework']}` · `{f['docPath']}`)"
+                    f"• `{sym_safe}` -> **{rep_safe}** "
+                    f"(Verified Migration · `{fw_safe}` · `{path_safe}`)"
                 )
             elif kind == "docc-exact":
-                head = f"• `{f['symbol']}`: **{f['replacement']}** (Exact Symbol · `{f['docPath']}`)"
+                head = f"• `{sym_safe}`: **{rep_safe}** (Exact Symbol · `{path_safe}`)"
             else:
                 head = (
-                    f"• `{f['symbol']}` ~? **{f['replacement']}** "
-                    f"(Related FTS5 Suggestion · `{f['docPath']}`)"
+                    f"• `{sym_safe}` ~? **{rep_safe}** "
+                    f"(Related FTS5 Suggestion · `{path_safe}`)"
                 )
-            ann_lines.append(f"{head}\n  {f['reason']}")
+            ann_lines.append(f"{head}\n  {reason_safe}")
         ann_lines.append("────────────────────────────────────────────────────")
 
         return {
             "matched": True,
-            "command": command,
+            "command": safe_cmd,
             "returncode": returncode,
             "extractedSymbols": extracted,
             "findings": findings,
@@ -1997,24 +2612,58 @@ class AppleDocsNativeEngine:
             "latencyMs": round((time.perf_counter() - t0) * 1000, 2),
         }
 
-    def run_showcase_demo(self) -> Dict[str, Any]:
+    def run_showcase_demo(
+        self,
+        *,
+        policy_service: Any = None,
+        data_dir: Optional[Path] = None,
+    ) -> Dict[str, Any]:
         """Zero-API-key instant showcase for `/apple-docs demo`, CLI, and Desktop Studio."""
         t0 = time.perf_counter()
-        stats = self.get_index_stats()
-        wildcard = self.search_symbols_data("Navigation*View", framework="SwiftUI", max_results=4)
-        idiom = self.semantic_search_data("React useEffect equivalent", framework="SwiftUI", max_results=4)
-        behavior = self.semantic_search_data("prevent sheet swipe dismiss", framework="SwiftUI", max_results=3)
+        stats = self.get_index_stats(policy_service=policy_service, data_dir=data_dir)
+        wildcard = self.search_symbols_data(
+            "Navigation*View",
+            framework="SwiftUI",
+            max_results=4,
+            policy_service=policy_service,
+            data_dir=data_dir,
+        )
+        idiom = self.semantic_search_data(
+            "React useEffect equivalent",
+            framework="SwiftUI",
+            max_results=4,
+            policy_service=policy_service,
+            data_dir=data_dir,
+        )
+        behavior = self.semantic_search_data(
+            "prevent sheet swipe dismiss",
+            framework="SwiftUI",
+            max_results=3,
+            policy_service=policy_service,
+            data_dir=data_dir,
+        )
         sample_err = (
             "ContentView.swift:14:9: warning: 'NavigationView' was deprecated in iOS 16.0: "
             "use NavigationStack or NavigationSplitView instead\n"
             "ContentView.swift:22:14: error: value of type 'some View' has no member 'navigationBarItems'\n"
             "ContentView.swift:29:10: warning: 'foregroundColor' was deprecated in iOS 17.0: renamed to 'foregroundStyle'"
         )
-        diag = self.diagnose_compiler_output("swift build", sample_err, returncode=1)
+        diag = self.diagnose_compiler_output(
+            "swift build",
+            sample_err,
+            returncode=1,
+            policy_service=policy_service,
+            data_dir=data_dir,
+        )
         total_ms = round((time.perf_counter() - t0) * 1000, 2)
 
         top_split = (
-            self.resolve_symbol("NavigationSplitView", framework="SwiftUI").get("symbol")
+            self.resolve_symbol(
+                "NavigationSplitView",
+                framework="SwiftUI",
+                policy_service=policy_service,
+                data_dir=data_dir,
+            ).get("symbol")
             or (wildcard["results"][0] if wildcard["results"] else None)
         )
         top_dismiss = behavior["results"][0] if behavior["results"] else None
@@ -2082,22 +2731,33 @@ class AppleDocsNativeEngine:
 
 
 _ENGINE: Optional[AppleDocsNativeEngine] = None
+_DEFAULT_DATA_DIR: Optional[Path] = None
 _ENGINE_LOCK = threading.Lock()
+
+
+def set_default_data_dir(data_dir: Optional[Path]) -> None:
+    """Bind the active profile's Hermes `services.data_dir` without performing disk I/O."""
+    global _DEFAULT_DATA_DIR
+    with _ENGINE_LOCK:
+        _DEFAULT_DATA_DIR = Path(data_dir) if data_dir is not None else None
+        if _ENGINE is not None:
+            _ENGINE.set_default_data_dir(_DEFAULT_DATA_DIR)
 
 
 def get_native_engine() -> AppleDocsNativeEngine:
     global _ENGINE
     with _ENGINE_LOCK:
         if _ENGINE is None:
-            _ENGINE = AppleDocsNativeEngine()
+            _ENGINE = AppleDocsNativeEngine(data_dir=_DEFAULT_DATA_DIR)
         return _ENGINE
 
 
 def close_native_engine() -> None:
     """Close and release the singleton native engine's SQLite connections and HTTP pool."""
-    global _ENGINE
+    global _ENGINE, _DEFAULT_DATA_DIR
     with _ENGINE_LOCK:
         eng = _ENGINE
         _ENGINE = None
+        _DEFAULT_DATA_DIR = None
     if eng is not None:
         eng.close()

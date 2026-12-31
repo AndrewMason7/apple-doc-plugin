@@ -33,10 +33,20 @@
 	function getSafeAppleDocsUrl(raw) {
 		if (typeof raw !== 'string' || !raw.trim()) return null;
 		try {
-			var parsed = new URL(raw);
+			var parsed = new URL(raw.trim());
+			var path = parsed.pathname || '/';
 			if (
 				parsed.protocol === 'https:' &&
-				parsed.hostname === 'developer.apple.com'
+				parsed.hostname.toLowerCase() === 'developer.apple.com' &&
+				!parsed.username &&
+				!parsed.password &&
+				!parsed.port &&
+				path.indexOf('..') === -1 &&
+				path.indexOf('%') === -1 &&
+				path.indexOf('\\') === -1 &&
+				(path === '/' ||
+					path.indexOf('/documentation/') === 0 ||
+					path.indexOf('/tutorials/') === 0)
 			) {
 				return parsed.href;
 			}

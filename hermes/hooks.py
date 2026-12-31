@@ -8,7 +8,7 @@ import re
 from hermes_sdk import HookContext, Plugin, terminal
 from hermes_sdk.hooks import ReplaceOutput, TerminalOutput
 
-from .native_engine import get_native_engine
+from .native_engine import get_native_engine, redact_text_with_service
 
 hooks_plugin = Plugin()
 _logger = logging.getLogger(__name__)
@@ -43,11 +43,17 @@ def on_transform_terminal_output(
             command=event.command,
             output=tail,
             returncode=event.returncode,
+            policy_service=ctx.services.policy,
+            data_dir=getattr(ctx.services, "data_dir", None),
         )
     except Exception:
         _logger.debug("Compiler diagnostic grounding failed", exc_info=True)
         return None
 
     if diag.get("matched") and diag.get("annotation"):
-        return ReplaceOutput(f"{event.output.rstrip()}\n{diag['annotation']}\n")
+        safe_annotation = redact_text_with_service(
+            str(diag["annotation"]),
+            ctx.services.redaction,
+        )
+        return ReplaceOutput(f"{event.output.rstrip()}\n{safe_annotation}\n")
     return None

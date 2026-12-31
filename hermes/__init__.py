@@ -3,7 +3,7 @@ Apple Developer Documentation Plugin for Hermes Agent (hermes_sdk).
 
 Self-contained pure-Python Hermes plugin root assembling:
 1. `tools.py` — 6 native tools (`apple_docs` toolset): sub-5ms Python SQLite FTS5 +
-   Cross-Framework Idiom RRF over 95,899 Apple SDK symbols.
+   Cross-Framework Idiom RRF over 118,255 Apple SDK symbols.
 2. `hooks.py` — `terminal.transform_output` compiler diagnostic grounding hook for failed
    `swift build` / `swift test` / `swiftc` / `xcodebuild` commands.
 3. `commands.py` — `/apple-docs` slash command and `hermes apple-docs` CLI subcommands.
@@ -21,11 +21,11 @@ from hermes_sdk.services import SetupContext
 from .commands import commands_plugin
 from .context_refs import context_refs_plugin
 from .hooks import hooks_plugin
-from .native_engine import close_native_engine
+from .native_engine import close_native_engine, set_default_data_dir
 from .tools import tools_plugin
 
 _SYSTEM_PROMPT_GUIDANCE = (
-    "Apple Developer Documentation (`apple-doc-plugin`): 95,899 offline symbols across 30 Apple frameworks. "
+    "Apple Developer Documentation (`apple-doc-plugin`): 118,255 offline symbols across 49 Apple frameworks. "
     "Users can attach docs inline with `@apple:<symbol-or-idiom>` or run `/apple-docs demo`. "
     "On Hermes Desktop, after verifying an Apple API via `get_documentation` or `semantic_search`, "
     "you may render an interactive API card inline in your reply by placing "
@@ -75,7 +75,8 @@ plugin.skill(
 
 @plugin.setup
 def setup(ctx: SetupContext) -> None:
-    """Register native engine cleanup for orderly plugin unload/reload."""
+    """Bind profile data_dir lazily (zero I/O) and register cleanup for orderly unload/reload."""
+    set_default_data_dir(getattr(ctx.services, "data_dir", None))
     ctx.on_cleanup(close_native_engine)
 
 

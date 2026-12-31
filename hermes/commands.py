@@ -2,92 +2,140 @@
 
 from __future__ import annotations
 
-from typing import Mapping
+from typing import Any, Mapping
 
 from hermes_sdk import CliArgument, CliContext, CliResult, Plugin
 from hermes_sdk.commands import CliValue, CommandContext
 
-from .native_engine import CROSS_FRAMEWORK_IDIOMS, get_native_engine
+from .native_engine import (
+    CROSS_FRAMEWORK_IDIOMS,
+    get_native_engine,
+    redact_text_with_service,
+)
 
 commands_plugin = Plugin()
 
 
-def run_slash_query(raw_args: str = "") -> str:
+def run_slash_query(raw_args: str = "", *, services: Any = None) -> str:
     """Execute `/apple-docs` subcommand logic against the local SQLite engine."""
     engine = get_native_engine()
+    policy = getattr(services, "policy", None) if services is not None else None
+    http = getattr(services, "http", None) if services is not None else None
+    redaction = getattr(services, "redaction", None) if services is not None else None
+    data_dir = getattr(services, "data_dir", None) if services is not None else None
+
     text = (raw_args or "").strip()
-    if not text or text.lower() == "demo":
-        return engine.run_showcase_demo()["markdown"]
+    try:
+        if not text or text.lower() == "demo":
+            result = engine.run_showcase_demo(policy_service=policy, data_dir=data_dir)["markdown"]
+            return redact_text_with_service(result, redaction)
 
-    parts = text.split(None, 1)
-    sub = parts[0].lower()
-    rest = parts[1].strip() if len(parts) > 1 else ""
+        parts = text.split(None, 1)
+        sub = parts[0].lower()
+        rest = parts[1].strip() if len(parts) > 1 else ""
 
-    if sub in ("status", "info", "version"):
-        return engine.format_version_markdown()
-
-    if sub in ("index", "index_info", "indexinfo"):
-        return engine.format_index_info_markdown()
-
-    if sub in ("frameworks", "tech", "discover"):
-        return engine.format_discover_markdown(query=rest)
-
-    if sub in ("idiom", "translate", "bridge"):
-        if not rest:
-            rows = [
-                "| Source Ecosystem | Idiom | Native Apple Equivalent |",
-                "| :--- | :--- | :--- |",
-            ]
-            for m in CROSS_FRAMEWORK_IDIOMS[:12]:
-                rows.append(
-                    f"| `{m['ecosystem']}` | **{m['idiom']}** | {', '.join(f'`{s}`' for s in m['appleSymbols'][:3])} |"
-                )
-            rows.append(
-                "\nTry `/apple-docs idiom useEffect` or `/apple-docs idiom SharedPreferences`."
+        if sub in ("status", "info", "version"):
+            return redact_text_with_service(
+                engine.format_version_markdown(policy_service=policy, data_dir=data_dir), redaction
             )
-            return "\n".join(rows)
-        data = engine.semantic_search_data(query=rest, max_results=6)
-        return engine.format_search_markdown(data, semantic=True)
 
-    if sub in ("doc", "symbol"):
-        if not rest:
-            return "Usage: `/apple-docs doc <SymbolName or /documentation/framework/symbol>`"
-        return engine.format_documentation_markdown(path=rest, concise=True)
+        if sub in ("index", "index_info", "indexinfo"):
+            return redact_text_with_service(
+                engine.format_index_info_markdown(policy_service=policy, data_dir=data_dir), redaction
+            )
 
-    if sub == "diagnose":
-        sample = rest or (
-            "warning: 'NavigationView' was deprecated in iOS 16.0\n"
-            "error: value of type 'some View' has no member 'navigationBarItems'"
+        if sub in ("frameworks", "tech", "discover"):
+            return redact_text_with_service(
+                engine.format_discover_markdown(
+                    query=rest, policy_service=policy, data_dir=data_dir
+                ),
+                redaction,
+            )
+
+        if sub in ("idiom", "translate", "bridge"):
+            if not rest:
+                rows = [
+                    "| Source Ecosystem | Idiom | Native Apple Equivalent |",
+                    "| :--- | :--- | :--- |",
+                ]
+                for m in CROSS_FRAMEWORK_IDIOMS[:12]:
+                    rows.append(
+                        f"| `{m['ecosystem']}` | **{m['idiom']}** | {', '.join(f'`{s}`' for s in m['appleSymbols'][:3])} |"
+                    )
+                rows.append(
+                    "\nTry `/apple-docs idiom useEffect` or `/apple-docs idiom SharedPreferences`."
+                )
+                return "\n".join(rows)
+            data = engine.semantic_search_data(
+                query=rest, max_results=6, policy_service=policy, data_dir=data_dir
+            )
+            return redact_text_with_service(
+                engine.format_search_markdown(data, semantic=True), redaction
+            )
+
+        if sub in ("doc", "symbol"):
+            if not rest:
+                return "Usage: `/apple-docs doc <SymbolName or /documentation/framework/symbol>`"
+            return redact_text_with_service(
+                engine.format_documentation_markdown(
+                    path=rest,
+                    concise=True,
+                    http_service=http,
+                    policy_service=policy,
+                    data_dir=data_dir,
+                ),
+                redaction,
+            )
+
+        if sub == "diagnose":
+            sample = rest or (
+                "warning: 'NavigationView' was deprecated in iOS 16.0\n"
+                "error: value of type 'some View' has no member 'navigationBarItems'"
+            )
+            diag = engine.diagnose_compiler_output(
+                "swift build", sample, returncode=1, policy_service=policy, data_dir=data_dir
+            )
+            out = (
+                diag["annotation"]
+                or "No deprecated or unknown Apple symbols detected in input."
+            )
+            return redact_text_with_service(out, redaction)
+
+        if sub == "search":
+            q = rest or "NavigationSplitView"
+            return redact_text_with_service(
+                engine.format_search_markdown(
+                    engine.search_symbols_data(
+                        query=q, max_results=8, policy_service=policy, data_dir=data_dir
+                    ),
+                    semantic=False,
+                ),
+                redaction,
+            )
+
+        return redact_text_with_service(
+            engine.format_search_markdown(
+                engine.semantic_search_data(
+                    query=text, max_results=8, policy_service=policy, data_dir=data_dir
+                ),
+                semantic=True,
+            ),
+            redaction,
         )
-        diag = engine.diagnose_compiler_output("swift build", sample, returncode=1)
-        return (
-            diag["annotation"]
-            or "No deprecated or unknown Apple symbols detected in input."
-        )
-
-    if sub == "search":
-        q = rest or "NavigationSplitView"
-        return engine.format_search_markdown(
-            engine.search_symbols_data(query=q, max_results=8),
-            semantic=False,
-        )
-
-    return engine.format_search_markdown(
-        engine.semantic_search_data(query=text, max_results=8),
-        semantic=True,
-    )
+    except PermissionError:
+        return "Apple Docs index read blocked by host policy."
 
 
 @commands_plugin.command(
     "apple-docs",
     description=(
-        "Search 95.9k offline Apple SDK symbols, translate React/Android idioms, "
+        "Search 118.3k offline Apple SDK symbols, translate React/Android idioms, "
         "or run `/apple-docs demo`"
     ),
     args_hint="[demo | status | idiom <term> | doc <symbol> | search <query>]",
 )
 def handle_slash_command(ctx: CommandContext, raw_args: str = "") -> str:
-    return run_slash_query(raw_args)
+    return run_slash_query(raw_args, services=ctx.services)
 
 
 @commands_plugin.cli_command(
@@ -95,7 +143,7 @@ def handle_slash_command(ctx: CommandContext, raw_args: str = "") -> str:
     description="Run zero-API-key benchmark across search, idioms, and compiler diagnostics",
 )
 def cli_demo(ctx: CliContext, args: Mapping[str, CliValue]) -> CliResult:
-    return CliResult(run_slash_query("demo"), status=0)
+    return CliResult(run_slash_query("demo", services=ctx.services), status=0)
 
 
 @commands_plugin.cli_command(
@@ -103,12 +151,12 @@ def cli_demo(ctx: CliContext, args: Mapping[str, CliValue]) -> CliResult:
     description="Show offline SQLite symbol count, frameworks, and engine health",
 )
 def cli_status(ctx: CliContext, args: Mapping[str, CliValue]) -> CliResult:
-    return CliResult(run_slash_query("status"), status=0)
+    return CliResult(run_slash_query("status", services=ctx.services), status=0)
 
 
 @commands_plugin.cli_command(
     "apple-docs search",
-    description="Search 95,899 offline Apple SDK symbols (supports * wildcards)",
+    description="Search 118,255 offline Apple SDK symbols (supports * wildcards)",
     arguments=(
         CliArgument("query", help="Search query or wildcard pattern"),
         CliArgument(
@@ -124,11 +172,20 @@ def cli_search(ctx: CliContext, args: Mapping[str, CliValue]) -> CliResult:
     fw_raw = args.get("framework")
     framework = str(fw_raw).strip() if fw_raw else None
     eng = get_native_engine()
-    output = eng.format_search_markdown(
-        eng.search_symbols_data(query, framework=framework, max_results=10),
-        semantic=False,
-    )
-    return CliResult(output, status=0)
+    try:
+        output = eng.format_search_markdown(
+            eng.search_symbols_data(
+                query,
+                framework=framework,
+                max_results=10,
+                policy_service=ctx.services.policy,
+                data_dir=getattr(ctx.services, "data_dir", None),
+            ),
+            semantic=False,
+        )
+    except PermissionError:
+        return CliResult("Apple Docs index read blocked by host policy.", status=1)
+    return CliResult(redact_text_with_service(output, ctx.services.redaction), status=0)
 
 
 @commands_plugin.cli_command(
@@ -145,7 +202,7 @@ def cli_search(ctx: CliContext, args: Mapping[str, CliValue]) -> CliResult:
 )
 def cli_idiom(ctx: CliContext, args: Mapping[str, CliValue]) -> CliResult:
     query = str(args.get("query") or "").strip()
-    return CliResult(run_slash_query(f"idiom {query}".strip()), status=0)
+    return CliResult(run_slash_query(f"idiom {query}".strip(), services=ctx.services), status=0)
 
 
 @commands_plugin.cli_command(
@@ -166,5 +223,15 @@ def cli_doc(ctx: CliContext, args: Mapping[str, CliValue]) -> CliResult:
     fw_raw = args.get("framework")
     framework = str(fw_raw).strip() if fw_raw else None
     eng = get_native_engine()
-    output = eng.format_documentation_markdown(path, framework=framework, concise=True)
-    return CliResult(output, status=0)
+    try:
+        output = eng.format_documentation_markdown(
+            path,
+            framework=framework,
+            concise=True,
+            http_service=ctx.services.http,
+            policy_service=ctx.services.policy,
+            data_dir=getattr(ctx.services, "data_dir", None),
+        )
+    except PermissionError:
+        return CliResult("Apple Docs index read blocked by host policy.", status=1)
+    return CliResult(redact_text_with_service(output, ctx.services.redaction), status=0)

@@ -7,11 +7,15 @@ from typing import Optional
 from hermes_sdk import Plugin, ToolCall, ToolError, ToolParams
 from pydantic import ConfigDict, Field, field_validator
 
-from .native_engine import get_native_engine
+from .native_engine import get_native_engine, redact_text_with_service
 
 tools_plugin = Plugin()
 
 _TOOLSET = "apple_docs"
+
+
+def _policy_refused_error(exc: PermissionError) -> ToolError:
+    return ToolError("Apple Docs index read blocked by host policy.", {"reason": "policy_refused"})
 
 
 class _StrictToolParams(ToolParams):
@@ -118,15 +122,21 @@ class SearchSymbolsParams(_SearchFilterParams):
     summary="List indexed Apple SDK frameworks",
     emoji="📚",
 )
-def discover_technologies(ctx: ToolCall, params: DiscoverTechnologiesParams) -> str:
-    """List and filter Apple SDK frameworks indexed in the local 95,899-symbol SQLite database
-    (SwiftUI, SwiftData, UIKit, AppKit, Foundation, Observation, RealityKit, Vision, StoreKit, Security, etc.).
+def discover_technologies(ctx: ToolCall, params: DiscoverTechnologiesParams) -> str | ToolError:
+    """List and filter Apple SDK frameworks indexed in the local 118,255-symbol SQLite database
+    (SwiftUI, SwiftData, UIKit, AppKit, Foundation, FoundationModels, AppIntents, Metal, Observation, RealityKit, Vision, StoreKit, Security, etc.).
     """
-    return get_native_engine().format_discover_markdown(
-        query=params.query,
-        page=params.page,
-        page_size=params.page_size,
-    )
+    try:
+        out = get_native_engine().format_discover_markdown(
+            query=params.query,
+            page=params.page,
+            page_size=params.page_size,
+            policy_service=ctx.services.policy,
+            data_dir=getattr(ctx.services, "data_dir", None),
+        )
+    except PermissionError as exc:
+        return _policy_refused_error(exc)
+    return redact_text_with_service(out, ctx.services.redaction)
 
 
 @tools_plugin.tool(
@@ -136,7 +146,7 @@ def discover_technologies(ctx: ToolCall, params: DiscoverTechnologiesParams) -> 
 )
 def get_documentation(ctx: ToolCall, params: GetDocumentationParams) -> str | ToolError:
     """Point lookup for detailed Apple symbol or article documentation (Swift 6 syntax declarations,
-    parameters, return types, OS availability, deprecations). Resolves against the local 95,899-symbol
+    parameters, return types, OS availability, deprecations). Resolves against the local 118,255-symbol
     SQLite database first and enriches from Apple's DocC JSON feed when reachable. Pass bare symbol names
     ('NavigationSplitView', 'interactiveDismissDisabled') or DocC paths ('/documentation/swiftui/view').
     """
@@ -144,12 +154,19 @@ def get_documentation(ctx: ToolCall, params: GetDocumentationParams) -> str | To
     if not path:
         return ToolError("A non-empty 'path' is required.", {"field": "path"})
 
-    return get_native_engine().format_documentation_markdown(
-        path=path,
-        framework=params.framework,
-        concise=params.concise,
-        allow_network=True,
-    )
+    try:
+        out = get_native_engine().format_documentation_markdown(
+            path=path,
+            framework=params.framework,
+            concise=params.concise,
+            allow_network=True,
+            http_service=ctx.services.http,
+            policy_service=ctx.services.policy,
+            data_dir=getattr(ctx.services, "data_dir", None),
+        )
+    except PermissionError as exc:
+        return _policy_refused_error(exc)
+    return redact_text_with_service(out, ctx.services.redaction)
 
 
 @tools_plugin.tool(
@@ -157,20 +174,28 @@ def get_documentation(ctx: ToolCall, params: GetDocumentationParams) -> str | To
     summary="Hybrid semantic & idiom Apple API search",
     emoji="🔍",
 )
-def semantic_search(ctx: ToolCall, params: SemanticSearchParams) -> str:
+def semantic_search(ctx: ToolCall, params: SemanticSearchParams) -> str | ToolError:
     """Primary Apple API search combining Cross-Framework Idiom Expansion (React useEffect, CSS Flexbox,
     Android SharedPreferences/Room -> SwiftUI/SwiftData), behavioral intent matching, and SQLite FTS5 BM25
     Reciprocal Rank Fusion (RRF).
     """
     engine = get_native_engine()
-    data = engine.semantic_search_data(
-        query=params.query,
-        framework=params.framework,
-        platform=params.platform,
-        symbol_type=params.symbol_type,
-        max_results=params.max_results,
+    try:
+        data = engine.semantic_search_data(
+            query=params.query,
+            framework=params.framework,
+            platform=params.platform,
+            symbol_type=params.symbol_type,
+            max_results=params.max_results,
+            policy_service=ctx.services.policy,
+            data_dir=getattr(ctx.services, "data_dir", None),
+        )
+    except PermissionError as exc:
+        return _policy_refused_error(exc)
+    return redact_text_with_service(
+        engine.format_search_markdown(data, semantic=True),
+        ctx.services.redaction,
     )
-    return engine.format_search_markdown(data, semantic=True)
 
 
 @tools_plugin.tool(
@@ -178,20 +203,28 @@ def semantic_search(ctx: ToolCall, params: SemanticSearchParams) -> str:
     summary="Offline SQLite FTS5 wildcard symbol search",
     emoji="⚡",
 )
-def search_symbols(ctx: ToolCall, params: SearchSymbolsParams) -> str:
-    """Sub-5ms offline lexical symbol search over 95,899 Apple SDK symbols using SQLite FTS5 BM25
+def search_symbols(ctx: ToolCall, params: SearchSymbolsParams) -> str | ToolError:
+    """Sub-5ms offline lexical symbol search over 118,255 Apple SDK symbols using SQLite FTS5 BM25
     with exact-title boosting and wildcard pattern matching ('Grid*', '*Style', 'Navigation*View').
     Purely local; never makes network calls.
     """
     engine = get_native_engine()
-    data = engine.search_symbols_data(
-        query=params.query,
-        framework=params.framework,
-        platform=params.platform,
-        symbol_type=params.symbol_type,
-        max_results=params.max_results,
+    try:
+        data = engine.search_symbols_data(
+            query=params.query,
+            framework=params.framework,
+            platform=params.platform,
+            symbol_type=params.symbol_type,
+            max_results=params.max_results,
+            policy_service=ctx.services.policy,
+            data_dir=getattr(ctx.services, "data_dir", None),
+        )
+    except PermissionError as exc:
+        return _policy_refused_error(exc)
+    return redact_text_with_service(
+        engine.format_search_markdown(data, semantic=False),
+        ctx.services.redaction,
     )
-    return engine.format_search_markdown(data, semantic=False)
 
 
 @tools_plugin.tool(
@@ -199,9 +232,16 @@ def search_symbols(ctx: ToolCall, params: SearchSymbolsParams) -> str:
     summary="Apple Documentation engine version & status",
     emoji="ℹ️",
 )
-def get_version(ctx: ToolCall) -> str:
+def get_version(ctx: ToolCall) -> str | ToolError:
     """Get Apple Documentation engine version, indexed symbol count, framework list, and search mode."""
-    return get_native_engine().format_version_markdown()
+    try:
+        out = get_native_engine().format_version_markdown(
+            policy_service=ctx.services.policy,
+            data_dir=getattr(ctx.services, "data_dir", None),
+        )
+    except PermissionError as exc:
+        return _policy_refused_error(exc)
+    return redact_text_with_service(out, ctx.services.redaction)
 
 
 @tools_plugin.tool(
@@ -209,6 +249,13 @@ def get_version(ctx: ToolCall) -> str:
     summary="SQLite index metadata & framework breakdown",
     emoji="📊",
 )
-def index_info(ctx: ToolCall) -> str:
-    """Get runtime SQLite index metadata including 95,899 symbol breakdown, frameworks, and search status."""
-    return get_native_engine().format_index_info_markdown()
+def index_info(ctx: ToolCall) -> str | ToolError:
+    """Get runtime SQLite index metadata including 118,255 symbol breakdown, frameworks, and search status."""
+    try:
+        out = get_native_engine().format_index_info_markdown(
+            policy_service=ctx.services.policy,
+            data_dir=getattr(ctx.services, "data_dir", None),
+        )
+    except PermissionError as exc:
+        return _policy_refused_error(exc)
+    return redact_text_with_service(out, ctx.services.redaction)
