@@ -1,6 +1,6 @@
 # Apple Platform Modernization & Migration Guide
 
-This reference provides complete before-and-after patterns for modernizing legacy Apple platform code to contemporary Swift 6 and modern iOS / macOS frameworks.
+This reference provides complete before-and-after patterns for modernizing legacy Apple platform code to contemporary Swift 6.2 and iOS 27.4 / macOS 27 frameworks.
 
 ---
 
@@ -295,5 +295,71 @@ func fetchLegacyRecord(id: String) async throws -> Record {
             }
         }
     }
+}
+```
+
+---
+
+## 6. Unit Testing: `XCTestCase` → Swift `Testing` (`@Test`, `#expect`)
+
+### ❌ Legacy (`XCTestCase`)
+
+```swift
+import XCTest
+
+final class CartPricingTests: XCTestCase {
+    func testDiscountedTotal() throws {
+        let cart = try XCTUnwrap(Cart(items: [Item(price: 20)]))
+        XCTAssertEqual(cart.total(coupon: .tenPercent), 18)
+    }
+}
+```
+
+### ✅ Modern (`Testing` framework)
+
+```swift
+import Testing
+
+@Suite("Cart Pricing")
+struct CartPricingTests {
+    @Test("Applies percentage coupon", arguments: [10, 20, 50])
+    func discountedTotal(subtotal: Decimal) throws {
+        let cart = try #require(Cart(items: [Item(price: subtotal)]))
+        #expect(cart.total(coupon: .tenPercent) == subtotal * Decimal(0.9))
+    }
+}
+```
+
+---
+
+## 7. On-Device Structured Generation: Prompt JSON Parsing → `FoundationModels`
+
+> [!TIP]
+> Always verify `FoundationModels` types (`SystemLanguageModel`, `LanguageModelSession`, `@Generable`, `@Guide`, `Tool`) via `get_documentation` (`framework: "FoundationModels"`) before implementing.
+
+### ✅ Modern (`@Generable` + `LanguageModelSession`)
+
+```swift
+import FoundationModels
+
+@Generable
+struct WorkoutSummary {
+    @Guide(description: "Short motivational headline under 60 characters")
+    var headline: String
+
+    @Guide(.count(1...4))
+    var recoveryTips: [String]
+}
+
+@MainActor
+func summarizeWorkout(notes: String) async throws -> WorkoutSummary {
+    let session = LanguageModelSession(
+        instructions: "Summarize athlete workout notes into concise recovery guidance."
+    )
+    let response = try await session.respond(
+        to: notes,
+        generating: WorkoutSummary.self
+    )
+    return response.content
 }
 ```
