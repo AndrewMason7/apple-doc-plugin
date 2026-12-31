@@ -28,16 +28,6 @@ Built on the official **Hermes Python SDK (`hermes_sdk`)** & **Hermes Desktop SD
 
 ---
 
-## Desktop Studio Preview
-
-![Apple Docs Studio Explorer](assets/screenshots/studio-explorer.svg)
-
-![Cross-Framework Idiom Rosetta Stone and Compiler Grounding Lab](assets/screenshots/idiom-and-compiler-lab.svg)
-
-![Inline Transcript Directive Cards and @apple References](assets/screenshots/inline-directive-cards.svg)
-
----
-
 ## Cross-Framework Idiom & Behavioral Recall
 
 Developers and AI models frequently reason in React, CSS, or Android mental models, or describe desired UI behaviors rather than exact Apple symbol identifiers:
