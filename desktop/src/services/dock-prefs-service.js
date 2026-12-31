@@ -12,6 +12,7 @@ import {
 
 const PREFS_KEY = 'dockPrefs';
 const RECENTS_KEY = 'recentSymbols';
+const DOCK_OPEN_KEY = 'dockOpen';
 const MAX_RECENT_SYMBOLS = 8;
 
 const ALLOWED_PLATFORMS = new Set(PLATFORM_FILTER_OPTIONS.map((p) => p.id));
@@ -77,6 +78,27 @@ function sanitizeRecentEntry(entry) {
 		path,
 		abstract,
 	};
+}
+
+export function loadDockOpenState(ctx) {
+	try {
+		if (ctx?.storage?.get) {
+			const stored = ctx.storage.get(DOCK_OPEN_KEY, true);
+			return typeof stored === 'boolean' ? stored : true;
+		}
+	} catch {}
+	return true;
+}
+
+export function saveDockOpenState(ctx, isOpen) {
+	const clean = Boolean(isOpen);
+	try {
+		if (ctx?.storage?.set) {
+			ctx.storage.set(DOCK_OPEN_KEY, clean);
+			return true;
+		}
+	} catch {}
+	return false;
 }
 
 export function loadDockPrefs(ctx) {

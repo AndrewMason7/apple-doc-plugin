@@ -23,7 +23,11 @@ import {
 	sendDemoCommandInChat,
 	setSidePaneTab,
 } from '../services/host-bridge.js';
-import { clearDockPrefsListeners } from '../services/dock-prefs-service.js';
+import {
+	clearDockPrefsListeners,
+	loadDockOpenState,
+	saveDockOpenState,
+} from '../services/dock-prefs-service.js';
 
 function runDisposers(disposers) {
 	clearDockPrefsListeners();
@@ -81,7 +85,8 @@ export function registerContributions(ctx, entries) {
 
 	if (paneEntry) {
 		let activePaneDisposer = null;
-		const openPane = () => {
+		const openPane = ({ persist = true } = {}) => {
+			if (persist) saveDockOpenState(ctx, true);
 			if (activePaneDisposer) return;
 			try {
 				const d = mountPaneEntry(paneEntry);
@@ -90,7 +95,8 @@ export function registerContributions(ctx, entries) {
 				console.warn('[apple-doc-plugin] failed to open dock pane:', err);
 			}
 		};
-		const closePane = () => {
+		const closePane = ({ persist = true } = {}) => {
+			if (persist) saveDockOpenState(ctx, false);
 			const d = activePaneDisposer;
 			activePaneDisposer = null;
 			if (typeof d === 'function') {
@@ -101,14 +107,16 @@ export function registerContributions(ctx, entries) {
 				}
 			}
 		};
-		openPane();
+		if (loadDockOpenState(ctx)) {
+			openPane({ persist: false });
+		}
 		const unregisterController = registerPaneController('inspector-pane', {
-			open: openPane,
-			close: closePane,
+			open: () => openPane({ persist: true }),
+			close: () => closePane({ persist: true }),
 		});
 		disposers.push(() => {
 			unregisterController();
-			closePane();
+			closePane({ persist: false });
 		});
 	}
 

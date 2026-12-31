@@ -1166,6 +1166,7 @@ async function triggerPluginVectorHydration(ctx, { force = false } = {}) {
 
 const PREFS_KEY = 'dockPrefs';
 const RECENTS_KEY = 'recentSymbols';
+const DOCK_OPEN_KEY = 'dockOpen';
 const MAX_RECENT_SYMBOLS = 8;
 
 const ALLOWED_PLATFORMS = new Set(PLATFORM_FILTER_OPTIONS.map((p) => p.id));
@@ -1231,6 +1232,27 @@ function sanitizeRecentEntry(entry) {
 		path,
 		abstract,
 	};
+}
+
+function loadDockOpenState(ctx) {
+	try {
+		if (ctx?.storage?.get) {
+			const stored = ctx.storage.get(DOCK_OPEN_KEY, true);
+			return typeof stored === 'boolean' ? stored : true;
+		}
+	} catch {}
+	return true;
+}
+
+function saveDockOpenState(ctx, isOpen) {
+	const clean = Boolean(isOpen);
+	try {
+		if (ctx?.storage?.set) {
+			ctx.storage.set(DOCK_OPEN_KEY, clean);
+			return true;
+		}
+	} catch {}
+	return false;
 }
 
 function loadDockPrefs(ctx) {
@@ -3590,7 +3612,8 @@ function registerContributions(ctx, entries) {
 
 	if (paneEntry) {
 		let activePaneDisposer = null;
-		const openPane = () => {
+		const openPane = ({ persist = true } = {}) => {
+			if (persist) saveDockOpenState(ctx, true);
 			if (activePaneDisposer) return;
 			try {
 				const d = mountPaneEntry(paneEntry);
@@ -3599,7 +3622,8 @@ function registerContributions(ctx, entries) {
 				console.warn('[apple-doc-plugin] failed to open dock pane:', err);
 			}
 		};
-		const closePane = () => {
+		const closePane = ({ persist = true } = {}) => {
+			if (persist) saveDockOpenState(ctx, false);
 			const d = activePaneDisposer;
 			activePaneDisposer = null;
 			if (typeof d === 'function') {
@@ -3610,14 +3634,16 @@ function registerContributions(ctx, entries) {
 				}
 			}
 		};
-		openPane();
+		if (loadDockOpenState(ctx)) {
+			openPane({ persist: false });
+		}
 		const unregisterController = registerPaneController('inspector-pane', {
-			open: openPane,
-			close: closePane,
+			open: () => openPane({ persist: true }),
+			close: () => closePane({ persist: true }),
 		});
 		disposers.push(() => {
 			unregisterController();
-			closePane();
+			closePane({ persist: false });
 		});
 	}
 

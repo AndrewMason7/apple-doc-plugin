@@ -109,6 +109,70 @@ test('Dock Prefs: load, save, reset, and sanitize corrupted ctx.storage', async 
 	clearDockPrefsListeners();
 });
 
+test('Dock Open State: loadDockOpenState and saveDockOpenState persist across restarts', async () => {
+	const { loadDockOpenState, saveDockOpenState } =
+		await import('../../desktop/src/services/dock-prefs-service.js');
+	const { buildContributions, registerContributions } =
+		await import('../../desktop/src/contributions/register.js');
+	const { safeClosePane, safeOpenPane } =
+		await import('../../desktop/src/services/host-bridge.js');
+
+	assert.equal(typeof loadDockOpenState, 'function');
+	assert.equal(typeof saveDockOpenState, 'function');
+
+	const storageMap = new Map();
+	const registered = [];
+	const createCtx = () => ({
+		storage: {
+			get: (k, fb) => (storageMap.has(k) ? storageMap.get(k) : fb),
+			set: (k, v) => storageMap.set(k, v),
+		},
+		register: (entry) => {
+			registered.push(entry.id);
+			return () => {
+				const idx = registered.indexOf(entry.id);
+				if (idx >= 0) registered.splice(idx, 1);
+			};
+		},
+		registerMany: (list) => {
+			for (const e of list) registered.push(e.id);
+			return () => {};
+		},
+		registerSettingsPage: () => () => {},
+	});
+
+	// Default on first boot: open (true)
+	const ctx1 = createCtx();
+	assert.equal(loadDockOpenState(ctx1), true);
+	const dispose1 = registerContributions(ctx1, buildContributions(ctx1));
+	assert.ok(registered.includes('inspector-pane'));
+
+	// User clicks Close Dock -> persists false and removes pane
+	assert.equal(safeClosePane('inspector-pane'), true);
+	assert.equal(loadDockOpenState(ctx1), false);
+	assert.equal(registered.includes('inspector-pane'), false);
+	dispose1();
+
+	// Simulated app restart: dock stays closed until explicitly opened
+	registered.length = 0;
+	const ctx2 = createCtx();
+	const dispose2 = registerContributions(ctx2, buildContributions(ctx2));
+	assert.equal(
+		registered.includes('inspector-pane'),
+		false,
+		'Dock must stay closed after restart when user previously closed it',
+	);
+
+	// User clicks Open Apple Docs Dock -> re-registers and persists true
+	assert.equal(safeOpenPane('inspector-pane'), true);
+	assert.equal(registered.includes('inspector-pane'), true);
+	assert.equal(loadDockOpenState(ctx2), true);
+
+	// Plugin unload must NOT overwrite dockOpen back to false
+	dispose2();
+	assert.equal(loadDockOpenState(ctx2), true);
+});
+
 test('Recent Symbols: record dedupes, caps at 8, sanitizes bad entries, and clears', async () => {
 	const {
 		loadRecentSymbols,
