@@ -22,10 +22,10 @@ import {
 	sendDemoCommandInChat,
 	setSidePaneTab,
 } from '../services/host-bridge.js';
-import { clearSemanticConfigListeners } from '../services/semantic-config-service.js';
+import { clearDockPrefsListeners } from '../services/dock-prefs-service.js';
 
 function runDisposers(disposers) {
-	clearSemanticConfigListeners();
+	clearDockPrefsListeners();
 	clearSidePaneTabListeners();
 	for (const dispose of disposers) {
 		try {
@@ -44,8 +44,8 @@ export function registerContributions(ctx, entries) {
 		try {
 			const disposeSettings = ctx.registerSettingsPage({
 				id: 'semantic-search',
-				title: 'Apple Docs: Semantic Search',
-				icon: 'sparkle',
+				title: 'Apple Docs',
+				icon: 'book',
 				order: 10,
 				render: () => jsx(AppleDocsSemanticPage, { ctx, inSettings: true }),
 			});
@@ -110,8 +110,8 @@ export function buildContributions(ctx) {
 					{
 						id: 'semantic-settings',
 						area: settingsArea,
-						title: 'Apple Docs: Semantic Search',
-						data: { icon: 'sparkle' },
+						title: 'Apple Docs',
+						data: { icon: 'book' },
 						render: () => jsx(AppleDocsSemanticPage, { ctx, inSettings: true }),
 					},
 				]),
@@ -175,15 +175,14 @@ export function buildContributions(ctx) {
 			area: PALETTE_AREA,
 			data: {
 				id: 'apple-docs.configure-semantic',
-				label: 'Apple Docs: Configure Semantic Search & Embeddings',
+				label: 'Apple Docs: Settings & Index Overview',
 				keywords: [
 					'apple',
-					'semantic',
+					'docs',
 					'search',
-					'embeddings',
-					'gemini',
-					'gguf',
-					'vector',
+					'frameworks',
+					'platform',
+					'ios',
 					'config',
 					'settings',
 				],

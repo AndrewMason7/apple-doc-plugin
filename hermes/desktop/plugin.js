@@ -2,12 +2,11 @@
  * Apple Developer Documentation — Hermes Desktop Plugin (`desktop/plugin.js`).
  *
  * Surfaces contributed strictly via `@hermes/plugin-sdk`:
- *  1. Unified Dockable Right Pane (`PANES_AREA`: Apple Docs Lookup + Xcode Errors tabs beside chat)
- *  2. Semantic Search & Embeddings Settings (`SETTINGS_PLUGINS_AREA` via `ctx.registerSettingsPage`)
- *     - In-process local GGUF / Apple Silicon Metal GPU acceleration
- *     - Hermes profile secret guidance (Catalog Rule 11 compliant)
- *     - MRL vector dimension selector & hybrid fusion (RRF) tuning
- *     - Real-time interactive semantic search sandbox
+ *  1. Unified Borderless Right Dock Pane (`PANES_AREA`: Docs + Diagnose beside chat)
+ *  2. Pure Hermes Settings Page (`SETTINGS_PLUGINS_AREA` via `ctx.registerSettingsPage`)
+ *     - Live iOS 27.4 SQLite FTS5 + Idiom RRF index overview
+ *     - Reactive Dock & DocC Reader preferences (`ctx.storage`)
+ *     - Interactive 49-framework coverage explorer
  *  3. Inline Transcript Directive (`TRANSCRIPT_DIRECTIVE_AREA`: `::apple-doc{...}` rich API cards in chat)
  *  4. Statusbar Readiness Chip (`STATUSBAR_AREAS.right`) + Command Palette (`PALETTE_AREA`)
  *
@@ -26,7 +25,7 @@ import {
 	GlyphSpinner as SdkGlyphSpinner,
 	haptic,
 	host,
-	Input,
+	Kbd,
 	PALETTE_AREA,
 	PANES_AREA,
 	ScrollArea,
@@ -44,14 +43,13 @@ import {
 	Textarea,
 	Tip,
 	TRANSCRIPT_DIRECTIVE_AREA,
-	useMutation,
 	usePluginI18n,
 	useQuery,
 } from '@hermes/plugin-sdk';
 
 // --- Module: desktop/src/data/constants.js ---
 /**
- * Apple Developer Documentation Studio — Constants
+ * Apple Developer Documentation — Desktop Constants
  */
 
 const PLUGIN_ID = 'apple-doc-plugin';
@@ -72,60 +70,70 @@ const TOP_FRAMEWORK_PILLS = [
 	'Vision',
 ];
 
-const DEFAULT_SEMANTIC_CONFIG = {
-	provider: 'auto', // 'auto' | 'local' | 'gemini' | 'lexical'
-	localModelPath: '',
-	dimensions: 768, // 128 | 256 | 512 | 768 | 1024 | 1536 | 2048 | 3072
-	minSimilarity: 0.65, // 0.0 - 1.0
-	preferSemantic: true, // boolean
-	minSemanticItems: 100, // threshold
-	autoImportVectors: true, // boolean
-	enableIdiomExpansion: true, // boolean
-	maxResults: 20, // 5 - 100
-	metalAcceleration: true, // boolean
+const QUICK_PILL_FRAMEWORKS = [
+	'',
+	'SwiftUI',
+	'FoundationModels',
+	'SwiftData',
+	'UIKit',
+];
+
+const DEFAULT_DOCK_PREFS = {
+	defaultPlatform: '',
+	liveEnrichment: true,
+	maxResults: 20,
 };
 
-const PROVIDER_OPTIONS = [
+const PLATFORM_FILTER_OPTIONS = [
+	{ id: '', label: 'All Platforms' },
+	{ id: 'iOS', label: 'iOS' },
+	{ id: 'macOS', label: 'macOS' },
+	{ id: 'visionOS', label: 'visionOS' },
+	{ id: 'watchOS', label: 'watchOS' },
+];
+
+const RESULT_LIMIT_OPTIONS = [
+	{ id: '15', label: '15' },
+	{ id: '20', label: '20' },
+	{ id: '50', label: '50' },
+];
+
+const HOME_IDIOM_SHORTCUTS = [
 	{
-		id: 'auto',
-		label: 'Auto (Recommended)',
-		desc: 'Local GGUF if downloaded, else Gemini API if key set, else FTS5 lexical.',
+		idiom: 'useEffect',
+		ecosystem: 'React',
+		swiftTarget: '.task(id:)',
+		query: 'useEffect',
 	},
 	{
-		id: 'local',
-		label: 'Local GGUF (Offline)',
-		desc: 'EmbeddingGemma 2 via node-llama-cpp with Metal GPU acceleration. 100% private.',
+		idiom: 'localStorage',
+		ecosystem: 'Web',
+		swiftTarget: '@AppStorage',
+		query: 'localStorage',
 	},
 	{
-		id: 'gemini',
-		label: 'Cloud Gemini API',
-		desc: 'Google Gemini Embedding-2 (768-d). Highest ranking quality with diagram previews.',
+		idiom: 'ObservableObject',
+		ecosystem: 'Swift',
+		swiftTarget: '@Observable',
+		query: '@Observable',
 	},
 	{
-		id: 'lexical',
-		label: 'Lexical BM25 Only',
-		desc: 'SQLite FTS5 keyword matching only. Zero vector overhead and zero network calls.',
+		idiom: 'flexbox / grid',
+		ecosystem: 'CSS',
+		swiftTarget: 'LazyVGrid / HStack',
+		query: 'LazyVGrid',
 	},
 ];
 
-const DIMENSION_OPTIONS = [
-	{ id: '128', label: '128-d (Ultra-compact)' },
-	{ id: '256', label: '256-d (Compact)' },
-	{ id: '512', label: '512-d (Medium)' },
-	{ id: '768', label: '768-d (Shipped Corpus Standard)' },
-	{ id: '1024', label: '1024-d (High)' },
-	{ id: '1536', label: '1536-d (Dense)' },
-	{ id: '2048', label: '2048-d (Very Dense)' },
-	{ id: '3072', label: '3072-d (Maximum)' },
-];
-
-const PRESET_SEMANTIC_QUERIES = [
-	'React useEffect equivalent',
-	'prevent sheet swipe dismiss',
-	'biometric face id login',
-	'three column sidebar split view',
-	'store sensitive keychain tokens',
-	'shared preferences local storage',
+const HOME_EXPLORE_FRAMEWORKS = [
+	'FoundationModels',
+	'SwiftUI',
+	'SwiftData',
+	'Observation',
+	'RealityKit',
+	'AppIntents',
+	'Charts',
+	'Testing',
 ];
 
 // --- Module: desktop/src/data/fallbacks.js ---
@@ -631,7 +639,9 @@ function safeOpenPane(paneId = 'inspector-pane') {
 }
 
 let activeSidePaneTab = 'docs';
+let pendingDockSearchIntent = null;
 const sidePaneTabListeners = new Set();
+const dockSearchIntentListeners = new Set();
 
 function getSidePaneTab() {
 	return activeSidePaneTab;
@@ -655,8 +665,43 @@ function subscribeSidePaneTab(listener) {
 	};
 }
 
+function requestDockFrameworkSearch(framework, query = '') {
+	setSidePaneTab('docs');
+	const intent = {
+		framework: typeof framework === 'string' ? framework.trim() : '',
+		query: typeof query === 'string' ? query.trim() : '',
+	};
+	if (dockSearchIntentListeners.size === 0) {
+		pendingDockSearchIntent = intent;
+		return;
+	}
+	pendingDockSearchIntent = null;
+	for (const listener of dockSearchIntentListeners) {
+		try {
+			listener(intent);
+		} catch {}
+	}
+}
+
+function subscribeDockSearchIntent(listener) {
+	if (typeof listener !== 'function') return () => {};
+	dockSearchIntentListeners.add(listener);
+	if (pendingDockSearchIntent !== null) {
+		const buffered = pendingDockSearchIntent;
+		pendingDockSearchIntent = null;
+		try {
+			listener(buffered);
+		} catch {}
+	}
+	return () => {
+		dockSearchIntentListeners.delete(listener);
+	};
+}
+
 function clearSidePaneTabListeners() {
 	sidePaneTabListeners.clear();
+	dockSearchIntentListeners.clear();
+	pendingDockSearchIntent = null;
 	activeSidePaneTab = 'docs';
 }
 
@@ -933,7 +978,10 @@ async function fetchPluginIdioms(ctx, { signal } = {}) {
 	return FALLBACK_IDIOMS;
 }
 
-async function fetchPluginSearch(ctx, { q, framework, mode, limit, signal }) {
+async function fetchPluginSearch(
+	ctx,
+	{ q, framework, platform, mode, limit, signal },
+) {
 	const targetQ = (q || '').trim();
 	if (!targetQ && !framework) {
 		return {
@@ -946,8 +994,9 @@ async function fetchPluginSearch(ctx, { q, framework, mode, limit, signal }) {
 	const params = new URLSearchParams();
 	params.set('q', effectiveQ);
 	params.set('mode', effectiveMode);
-	params.set('limit', String(limit || 25));
+	params.set('limit', String(limit || 20));
 	if (framework) params.set('framework', framework);
+	if (platform) params.set('platform', platform);
 	try {
 		const res = await safeRest(
 			ctx,
@@ -963,9 +1012,12 @@ async function fetchPluginSearch(ctx, { q, framework, mode, limit, signal }) {
 	return { data: localSearchFallback(targetQ, framework), apiLive: false };
 }
 
-async function fetchPluginDoc(ctx, { path, framework, signal }) {
+async function fetchPluginDoc(ctx, { path, framework, live = true, signal }) {
 	if (!path || !ctx || typeof ctx.rest !== 'function') return null;
-	const params = new URLSearchParams({ path, live: 'true' });
+	const params = new URLSearchParams({
+		path,
+		live: live === false ? 'false' : 'true',
+	});
 	if (framework) params.set('framework', framework);
 	try {
 		const res = await safeRest(
@@ -998,192 +1050,196 @@ async function runPluginDiagnose(ctx, textToAnalyze, { signal } = {}) {
 	return { result: localDiagnoseFallback(textToAnalyze), apiLive: false };
 }
 
-// --- Module: desktop/src/services/semantic-config-service.js ---
+// --- Module: desktop/src/services/dock-prefs-service.js ---
 /**
- * Apple Developer Documentation Studio — Semantic Search Configuration Service
+ * Apple Developer Documentation — Dock Preferences & Recent History Service
+ *
+ * Persists user preferences and recent symbol lookups strictly through
+ * Hermes Desktop's `ctx.storage` API (zero secrets, zero localStorage escapes).
  */
 
-const STORAGE_KEY = 'semanticConfig';
-const semanticConfigListeners = new Set();
+const PREFS_KEY = 'dockPrefs';
+const RECENTS_KEY = 'recentSymbols';
+const MAX_RECENT_SYMBOLS = 8;
 
-const CONTROL_OR_FORMAT_RE = /[\p{Cc}\p{Cf}]/gu;
+const ALLOWED_PLATFORMS = new Set(PLATFORM_FILTER_OPTIONS.map((p) => p.id));
 
-function stripControlChars(value) {
-	return String(value ?? '').replace(CONTROL_OR_FORMAT_RE, '');
-}
+const dockPrefsListeners = new Set();
+const recentSymbolsListeners = new Set();
 
-function posixSingleQuote(value) {
-	const clean = stripControlChars(value).trim();
-	return `'${clean.replace(/'/g, "'\\''")}'`;
-}
-
-function sanitizeSemanticConfig(raw) {
-	// Strict allowlist against DEFAULT_SEMANTIC_CONFIG: never persists API
-	// credentials (Catalog Rule 11) or retired/unknown keys from storage.
-	const source = raw && typeof raw === 'object' ? raw : {};
-	const sanitized = { ...DEFAULT_SEMANTIC_CONFIG };
-	for (const key of Object.keys(DEFAULT_SEMANTIC_CONFIG)) {
-		if (
-			Object.prototype.hasOwnProperty.call(source, key) &&
-			source[key] !== undefined
-		) {
-			sanitized[key] = source[key];
-		}
+function sanitizeDockPrefs(raw) {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+		return { ...DEFAULT_DOCK_PREFS };
 	}
-	sanitized.localModelPath = stripControlChars(sanitized.localModelPath || '');
-	return sanitized;
+	const defaultPlatform =
+		typeof raw.defaultPlatform === 'string' &&
+		ALLOWED_PLATFORMS.has(raw.defaultPlatform)
+			? raw.defaultPlatform
+			: DEFAULT_DOCK_PREFS.defaultPlatform;
+	const liveEnrichment =
+		typeof raw.liveEnrichment === 'boolean'
+			? raw.liveEnrichment
+			: DEFAULT_DOCK_PREFS.liveEnrichment;
+	const rawLimit =
+		typeof raw.maxResults === 'number'
+			? raw.maxResults
+			: typeof raw.maxResults === 'string' && raw.maxResults.trim() !== ''
+				? Number(raw.maxResults)
+				: NaN;
+	const maxResults = Number.isFinite(rawLimit)
+		? Math.max(5, Math.min(50, Math.round(rawLimit)))
+		: DEFAULT_DOCK_PREFS.maxResults;
+
+	return {
+		defaultPlatform,
+		liveEnrichment,
+		maxResults,
+	};
 }
 
-function notifySemanticConfigListeners(nextConfig) {
-	const snapshot = sanitizeSemanticConfig(nextConfig);
-	for (const listener of semanticConfigListeners) {
+function sanitizeRecentEntry(entry) {
+	if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+	const title = typeof entry.title === 'string' ? entry.title.trim() : '';
+	const path = typeof entry.path === 'string' ? entry.path.trim() : '';
+	if (!title || !path) return null;
+	const framework =
+		typeof entry.framework === 'string' && entry.framework.trim()
+			? entry.framework.trim()
+			: 'SwiftUI';
+	const kind =
+		typeof entry.kind === 'string' && entry.kind.trim()
+			? entry.kind.trim()
+			: 'symbol';
+	const abstract =
+		typeof entry.abstract === 'string' ? entry.abstract.trim() : '';
+	return {
+		id: typeof entry.id === 'string' && entry.id.trim() ? entry.id : path,
+		title,
+		framework,
+		kind,
+		path,
+		abstract,
+	};
+}
+
+function loadDockPrefs(ctx) {
+	try {
+		if (ctx?.storage?.get) {
+			const stored = ctx.storage.get(PREFS_KEY, null);
+			return sanitizeDockPrefs(stored);
+		}
+	} catch {}
+	return { ...DEFAULT_DOCK_PREFS };
+}
+
+function saveDockPrefs(ctx, nextPrefs) {
+	const clean = sanitizeDockPrefs(nextPrefs);
+	let persisted = false;
+	try {
+		if (ctx?.storage?.set) {
+			ctx.storage.set(PREFS_KEY, clean);
+			persisted = true;
+		}
+	} catch {}
+	for (const fn of dockPrefsListeners) {
 		try {
-			listener(snapshot);
-		} catch (err) {
-			console.warn('[apple-doc-plugin] semanticConfig listener error:', err);
-		}
+			fn(clean);
+		} catch {}
 	}
+	return persisted;
 }
 
-function subscribeSemanticConfig(listener) {
+function resetDockPrefs(ctx) {
+	const clean = { ...DEFAULT_DOCK_PREFS };
+	try {
+		if (ctx?.storage?.remove) {
+			ctx.storage.remove(PREFS_KEY);
+		} else if (ctx?.storage?.set) {
+			ctx.storage.set(PREFS_KEY, clean);
+		}
+	} catch {}
+	for (const fn of dockPrefsListeners) {
+		try {
+			fn(clean);
+		} catch {}
+	}
+	return clean;
+}
+
+function subscribeDockPrefs(listener) {
 	if (typeof listener !== 'function') return () => {};
-	semanticConfigListeners.add(listener);
+	dockPrefsListeners.add(listener);
 	return () => {
-		semanticConfigListeners.delete(listener);
+		dockPrefsListeners.delete(listener);
 	};
 }
 
-function clearSemanticConfigListeners() {
-	semanticConfigListeners.clear();
-}
-
-function loadSemanticConfig(ctx) {
+function loadRecentSymbols(ctx) {
 	try {
-		if (ctx?.storage && typeof ctx.storage.get === 'function') {
-			const saved = ctx.storage.get(STORAGE_KEY, null);
-			if (saved && typeof saved === 'object') {
-				return sanitizeSemanticConfig(saved);
+		if (ctx?.storage?.get) {
+			const raw = ctx.storage.get(RECENTS_KEY, []);
+			if (!Array.isArray(raw)) return [];
+			const out = [];
+			const seen = new Set();
+			for (const item of raw) {
+				const clean = sanitizeRecentEntry(item);
+				if (clean && !seen.has(clean.path)) {
+					seen.add(clean.path);
+					out.push(clean);
+					if (out.length >= MAX_RECENT_SYMBOLS) break;
+				}
 			}
+			return out;
 		}
-	} catch (err) {
-		console.warn(
-			'[apple-doc-plugin] Failed to read semanticConfig from storage:',
-			err,
-		);
-	}
-	return sanitizeSemanticConfig();
+	} catch {}
+	return [];
 }
 
-function saveSemanticConfig(ctx, config) {
-	const sanitized = sanitizeSemanticConfig(config);
+function recordRecentSymbol(ctx, item) {
+	const clean = sanitizeRecentEntry(item);
+	if (!clean) return loadRecentSymbols(ctx);
+	const existing = loadRecentSymbols(ctx).filter((r) => r.path !== clean.path);
+	const updated = [clean, ...existing].slice(0, MAX_RECENT_SYMBOLS);
 	try {
-		if (ctx?.storage && typeof ctx.storage.set === 'function') {
-			ctx.storage.set(STORAGE_KEY, sanitized);
-			notifySemanticConfigListeners(sanitized);
-			return true;
+		if (ctx?.storage?.set) {
+			ctx.storage.set(RECENTS_KEY, updated);
 		}
-	} catch (err) {
-		console.warn(
-			'[apple-doc-plugin] Failed to save semanticConfig to storage:',
-			err,
-		);
+	} catch {}
+	for (const fn of recentSymbolsListeners) {
+		try {
+			fn(updated);
+		} catch {}
 	}
-	notifySemanticConfigListeners(sanitized);
-	return false;
+	return updated;
 }
 
-function resetSemanticConfig(ctx) {
-	const defaults = sanitizeSemanticConfig();
+function clearRecentSymbols(ctx) {
 	try {
-		if (ctx?.storage && typeof ctx.storage.remove === 'function') {
-			ctx.storage.remove(STORAGE_KEY);
-		} else if (ctx?.storage && typeof ctx.storage.set === 'function') {
-			ctx.storage.set(STORAGE_KEY, defaults);
+		if (ctx?.storage?.remove) {
+			ctx.storage.remove(RECENTS_KEY);
+		} else if (ctx?.storage?.set) {
+			ctx.storage.set(RECENTS_KEY, []);
 		}
-	} catch (err) {
-		console.warn(
-			'[apple-doc-plugin] Failed to reset semanticConfig in storage:',
-			err,
-		);
+	} catch {}
+	for (const fn of recentSymbolsListeners) {
+		try {
+			fn([]);
+		} catch {}
 	}
-	notifySemanticConfigListeners(defaults);
-	return defaults;
+	return [];
 }
 
-function generateEnvSnippet(config) {
-	const c = sanitizeSemanticConfig(config);
-	const safeProvider = stripControlChars(c.provider || 'auto').trim() || 'auto';
-	const safeModelPath = stripControlChars(c.localModelPath || '').trim();
-	const lines = [
-		'# Apple Developer Documentation — Semantic Search Environment Config',
-		`APPLE_DOCS_EMBEDDING_PROVIDER=${safeProvider}`,
-		'# Set GEMINI_API_KEY in your Hermes profile .env (read via services.secrets)',
-		'# GEMINI_API_KEY=your_gemini_api_key_here',
-	];
-
-	if (safeModelPath) {
-		lines.push(`APPLE_DOCS_EMBEDDING_MODEL_PATH=${safeModelPath}`);
-	} else {
-		lines.push(
-			'# APPLE_DOCS_EMBEDDING_MODEL_PATH=./data/embeddinggemma-2-Q8_0.gguf',
-		);
-	}
-
-	lines.push(`APPLE_DOCS_EMBEDDING_DIMENSIONS=${c.dimensions || 768}`);
-
-	if (!c.autoImportVectors) {
-		lines.push('APPLE_DOCS_SKIP_AUTO_IMPORT=1');
-	}
-
-	return lines.join('\n');
-}
-
-function generateMcpConfigSnippet(config) {
-	const c = sanitizeSemanticConfig(config);
-	const safeModelPath = stripControlChars(c.localModelPath || '').trim();
-	const env = {
-		APPLE_DOCS_EMBEDDING_PROVIDER:
-			stripControlChars(c.provider || 'auto').trim() || 'auto',
-		APPLE_DOCS_EMBEDDING_DIMENSIONS: String(c.dimensions || 768),
+function subscribeRecentSymbols(listener) {
+	if (typeof listener !== 'function') return () => {};
+	recentSymbolsListeners.add(listener);
+	return () => {
+		recentSymbolsListeners.delete(listener);
 	};
-	if (c.provider === 'gemini' || c.provider === 'auto') {
-		env.GEMINI_API_KEY = '${GEMINI_API_KEY}';
-	}
-	if (safeModelPath) {
-		env.APPLE_DOCS_EMBEDDING_MODEL_PATH = safeModelPath;
-	}
-	if (!c.autoImportVectors) {
-		env.APPLE_DOCS_SKIP_AUTO_IMPORT = '1';
-	}
-
-	const snippet = {
-		mcpServers: {
-			'apple-docs': {
-				command: 'npx',
-				args: ['-y', 'apple-doc-plugin'],
-				env,
-			},
-		},
-	};
-
-	return JSON.stringify(snippet, null, 2);
 }
 
-function generateDoccIndexCommand(options = {}) {
-	const { path = '', framework = '', dryRun = false } = options;
-	let cmd = 'apple-doc-plugin index-xcode';
-	const cleanPath = stripControlChars(path).trim();
-	const cleanFramework = stripControlChars(framework).trim();
-	if (cleanPath) {
-		cmd += ` --path ${posixSingleQuote(cleanPath)}`;
-	}
-	if (cleanFramework) {
-		cmd += ` --framework ${posixSingleQuote(cleanFramework)}`;
-	}
-	if (dryRun) {
-		cmd += ' --dry-run';
-	}
-	return cmd;
+function clearDockPrefsListeners() {
+	dockPrefsListeners.clear();
+	recentSymbolsListeners.clear();
 }
 
 // --- Module: desktop/src/hooks/useDebouncedValue.js ---
@@ -1258,20 +1314,264 @@ function AppleDocsBrandMark({ size = 28, className = 'shrink-0' }) {
 	});
 }
 
+// --- Module: desktop/src/components/DocsHomeFeed.js ---
+/**
+ * Apple Developer Documentation — Smart Zero-Query Home Feed
+ *
+ * Borderless Raycast-style landing state inside the Docs pane when no search
+ * query or framework filter is active: Recent lookups, React/Web -> SwiftUI
+ * Idiom shortcuts, iOS 27.4 framework pills, and starter symbols.
+ */
+
+function SectionLabel({ title, actionLabel = null, onAction = null }) {
+	return jsxs('div', {
+		className: 'flex items-center justify-between px-1 mb-1',
+		children: [
+			jsx('span', {
+				className:
+					'text-[10px] font-medium uppercase tracking-wider text-(--ui-text-tertiary)',
+				children: title,
+			}),
+			actionLabel && typeof onAction === 'function'
+				? jsx('button', {
+						type: 'button',
+						onClick: onAction,
+						className:
+							'text-[10px] text-(--ui-text-tertiary) hover:text-(--ui-text-primary) transition-colors cursor-pointer bg-transparent border-0 p-0',
+						children: actionLabel,
+					})
+				: null,
+		],
+	});
+}
+
+function DocsHomeFeed({
+	ctx,
+	recentSymbols = [],
+	onSelectSymbol,
+	onSelectQuery,
+	onSelectFramework,
+	onClearRecents,
+}) {
+	const recents = Array.isArray(recentSymbols) ? recentSymbols : [];
+	const starters = FALLBACK_SYMBOLS.slice(0, 4);
+
+	return jsx(ScrollArea, {
+		className: 'flex-1 min-h-0',
+		children: jsxs('div', {
+			className: 'flex flex-col gap-4 px-1 pb-4 pt-1',
+			children: [
+				recents.length > 0
+					? jsxs('div', {
+							className: 'flex flex-col gap-0.5',
+							children: [
+								jsx(SectionLabel, {
+									title: 'Recent',
+									actionLabel: 'Clear',
+									onAction: () => {
+										safeHaptic('tap');
+										if (typeof onClearRecents === 'function') onClearRecents();
+									},
+								}),
+								...recents.map((item) => {
+									const refToken = formatAppleRef(item.framework, item.title);
+									return jsxs(
+										'div',
+										{
+											className:
+												'group rounded-lg px-2 py-1.5 flex items-center justify-between gap-2 hover:bg-(--ui-control-hover-background)/60 transition-colors',
+											children: [
+												jsxs('button', {
+													type: 'button',
+													onClick: () => {
+														safeHaptic('tap');
+														if (typeof onSelectSymbol === 'function') {
+															onSelectSymbol(item);
+														}
+													},
+													className:
+														'min-w-0 flex-1 text-left flex items-center gap-2 cursor-pointer bg-transparent border-0 p-0',
+													children: [
+														jsx(Codicon, {
+															name: 'history',
+															className:
+																'text-[11px] text-(--ui-text-tertiary) shrink-0',
+														}),
+														jsx('span', {
+															className:
+																'font-mono text-[11.5px] font-medium text-(--ui-text-primary) group-hover:text-(--ui-accent) transition-colors truncate',
+															children: item.title,
+														}),
+													],
+												}),
+												jsxs('div', {
+													className: 'flex items-center gap-1.5 shrink-0',
+													children: [
+														jsx('span', {
+															className:
+																'text-[10px] text-(--ui-text-tertiary)',
+															children: item.framework,
+														}),
+														jsx(Tip, {
+															label: `Insert ${refToken}`,
+															children: jsx(Button, {
+																size: 'xs',
+																variant: 'ghost',
+																onClick: () =>
+																	insertIntoChatComposer(ctx, refToken, false),
+																children: '@',
+															}),
+														}),
+													],
+												}),
+											],
+										},
+										item.path || item.title,
+									);
+								}),
+							],
+						})
+					: null,
+
+				jsxs('div', {
+					className: 'flex flex-col gap-0.5',
+					children: [
+						jsx(SectionLabel, { title: 'React / Web → SwiftUI' }),
+						...HOME_IDIOM_SHORTCUTS.map((row) =>
+							jsxs(
+								'button',
+								{
+									type: 'button',
+									onClick: () => {
+										safeHaptic('tap');
+										if (typeof onSelectQuery === 'function') {
+											onSelectQuery(row.query);
+										}
+									},
+									className:
+										'group w-full rounded-lg px-2 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-(--ui-control-hover-background)/60 transition-colors cursor-pointer bg-transparent border-0',
+									children: [
+										jsxs('div', {
+											className: 'flex items-center gap-1.5 min-w-0',
+											children: [
+												jsx('span', {
+													className:
+														'text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-(--ui-bg-input)/50 text-(--ui-text-tertiary) shrink-0',
+													children: row.ecosystem,
+												}),
+												jsx('span', {
+													className:
+														'font-mono text-[11px] text-(--ui-text-secondary) truncate',
+													children: row.idiom,
+												}),
+											],
+										}),
+										jsxs('span', {
+											className:
+												'font-mono text-[11px] font-medium text-(--ui-text-primary) group-hover:text-(--ui-accent) transition-colors shrink-0',
+											children: ['→ ', row.swiftTarget],
+										}),
+									],
+								},
+								row.idiom,
+							),
+						),
+					],
+				}),
+
+				jsxs('div', {
+					className: 'flex flex-col gap-1.5',
+					children: [
+						jsx(SectionLabel, { title: 'Explore iOS 27.4' }),
+						jsxs('div', {
+							className: 'flex items-center gap-1.5 flex-wrap px-1',
+							children: HOME_EXPLORE_FRAMEWORKS.map((fw) =>
+								jsx(
+									'button',
+									{
+										type: 'button',
+										onClick: () => {
+											safeHaptic('tap');
+											if (typeof onSelectFramework === 'function') {
+												onSelectFramework(fw);
+											}
+										},
+										className:
+											'rounded-full px-2.5 py-1 text-[11px] bg-(--ui-bg-input)/45 text-(--ui-text-secondary) hover:text-(--ui-text-primary) hover:bg-(--ui-control-hover-background)/70 transition-colors cursor-pointer border-0',
+										children: fw,
+									},
+									fw,
+								),
+							),
+						}),
+					],
+				}),
+
+				recents.length === 0
+					? jsxs('div', {
+							className: 'flex flex-col gap-0.5',
+							children: [
+								jsx(SectionLabel, { title: 'Featured Symbols' }),
+								...starters.map((sym) =>
+									jsxs(
+										'button',
+										{
+											type: 'button',
+											onClick: () => {
+												safeHaptic('tap');
+												if (typeof onSelectSymbol === 'function') {
+													onSelectSymbol(sym);
+												}
+											},
+											className:
+												'group w-full rounded-lg px-2 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-(--ui-control-hover-background)/60 transition-colors cursor-pointer bg-transparent border-0',
+											children: [
+												jsx('span', {
+													className:
+														'font-mono text-[11.5px] font-medium text-(--ui-text-primary) group-hover:text-(--ui-accent) transition-colors truncate',
+													children: sym.title,
+												}),
+												jsx('span', {
+													className:
+														'text-[10px] text-(--ui-text-tertiary) shrink-0',
+													children: sym.framework,
+												}),
+											],
+										},
+										sym.id || sym.path,
+									),
+								),
+							],
+						})
+					: null,
+			],
+		}),
+	});
+}
+
 // --- Module: desktop/src/components/SymbolInspectorDetail.js ---
-function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
+function SymbolInspectorDetail({
+	ctx,
+	item,
+	liveDoc,
+	loadingDoc,
+	onSelectTopic = null,
+	hideTopActions = false,
+}) {
 	if (!item) {
 		return jsx('div', {
 			className:
-				'h-full flex items-center justify-center p-8 text-xs text-(--ui-text-tertiary)',
+				'h-full flex items-center justify-center p-6 text-xs text-(--ui-text-tertiary)',
 			children:
-				'Select any Apple SDK symbol on the left to inspect its Swift 6 declaration, availability, and DocC metadata.',
+				'Select any Apple SDK symbol to inspect its Swift 6 declaration, availability, and DocC metadata.',
 		});
 	}
 
 	const doc =
 		liveDoc && liveDoc.ok && liveDoc.path === item.path ? liveDoc : item;
-	const platforms = doc.platforms || item.platforms || [];
+	const platforms = Array.isArray(doc.platforms || item.platforms)
+		? doc.platforms || item.platforms
+		: [];
 	const declaration = doc.declaration || item.declaration || '';
 	const atToken = formatAppleRef(doc.framework, doc.title || item.title);
 	const docCall = `get_documentation({ "path": ${JSON.stringify(String(doc.path ?? ''))}, "framework": ${JSON.stringify(String(doc.framework ?? ''))} })`;
@@ -1282,78 +1582,79 @@ function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
 	return jsx(ScrollArea, {
 		className: 'h-full',
 		children: jsxs('div', {
-			className: 'p-5 flex flex-col gap-4',
+			className: 'px-3.5 py-3 flex flex-col gap-3.5',
 			children: [
 				jsxs('div', {
-					className: 'flex items-start justify-between gap-3 flex-wrap',
+					className: 'flex flex-col gap-1 min-w-0',
 					children: [
 						jsxs('div', {
-							className: 'flex flex-col gap-1 min-w-0',
+							className: 'flex items-center justify-between gap-2',
 							children: [
 								jsxs('div', {
-									className: 'flex items-center gap-2 flex-wrap',
+									className: 'flex items-center gap-1.5 flex-wrap',
 									children: [
-										jsx(Badge, {
-											variant: 'muted',
-											children: doc.framework,
-										}),
 										jsx('span', {
 											className:
-												'text-[11px] uppercase tracking-wider text-(--ui-text-tertiary)',
-											children: doc.kind,
+												'text-[10px] font-medium px-2 py-0.5 rounded-full bg-(--ui-bg-input)/60 text-(--ui-text-secondary)',
+											children: doc.framework,
 										}),
-										doc.source
+										doc.kind
 											? jsx('span', {
 													className:
-														'text-[10px] px-1.5 py-0.5 rounded border border-(--ui-stroke-secondary) text-(--ui-text-tertiary)',
-													children: doc.source,
+														'text-[10px] uppercase tracking-wider text-(--ui-text-tertiary)',
+													children: doc.kind,
 												})
 											: null,
 										loadingDoc ? jsx(GlyphSpinner, {}) : null,
 									],
 								}),
-								jsx('h2', {
-									className:
-										'text-base font-semibold font-mono text-(--ui-text-primary) break-all mt-1',
-									children: doc.title,
-								}),
-								jsx('span', {
-									className:
-										'text-[11px] font-mono text-(--ui-text-tertiary) break-all',
-									children: doc.path,
-								}),
-							],
-						}),
-						jsxs('div', {
-							className: 'flex items-center gap-1.5 flex-wrap',
-							children: [
-								jsx(Button, {
-									size: 'sm',
-									variant: 'secondary',
-									onClick: () => insertIntoChatComposer(ctx, atToken, true),
-									children: `Insert ${atToken}`,
-								}),
 								jsx(CopyButton, { text: docCall }),
-								jsx(Button, {
-									size: 'sm',
-									variant: 'ghost',
-									onClick: () => safeOpenExternal(ctx, safeDocUrl),
-									children: 'developer.apple.com ↗',
-								}),
 							],
 						}),
+						jsx('h2', {
+							className:
+								'text-[15px] font-semibold font-mono text-(--ui-text-primary) break-words leading-snug mt-0.5',
+							children: doc.title,
+						}),
+						doc.path
+							? jsx('span', {
+									className:
+										'text-[10.5px] font-mono text-(--ui-text-tertiary) break-all',
+									children: doc.path,
+								})
+							: null,
+						!hideTopActions
+							? jsxs('div', {
+									className: 'flex items-center gap-1.5 flex-wrap pt-1.5',
+									children: [
+										jsx(Button, {
+											size: 'xs',
+											variant: 'secondary',
+											onClick: () =>
+												insertIntoChatComposer(ctx, atToken, false),
+											children: `Insert ${atToken}`,
+										}),
+										jsx(Button, {
+											size: 'xs',
+											variant: 'ghost',
+											onClick: () => safeOpenExternal(ctx, safeDocUrl),
+											children: 'Apple Docs ↗',
+										}),
+									],
+								})
+							: null,
 					],
 				}),
 
-				platforms.length
+				platforms.length > 0
 					? jsxs('div', {
-							className: 'flex items-center gap-1.5 flex-wrap',
+							className: 'flex items-center gap-1 flex-wrap',
 							children: platforms.map((p) =>
 								jsx(
 									'span',
 									{
 										className:
-											'text-[11px] px-2 py-0.5 rounded-md border border-(--ui-stroke-secondary) bg-(--ui-bg-input)/40 text-(--ui-text-secondary)',
+											'text-[10px] px-2 py-0.5 rounded-full bg-(--ui-bg-input)/45 text-(--ui-text-secondary)',
 										children: p,
 									},
 									p,
@@ -1365,14 +1666,15 @@ function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
 				doc.deprecation
 					? jsxs('div', {
 							className:
-								'rounded-lg border border-(--ui-stroke-secondary) bg-(--ui-bg-input)/60 p-3 text-xs text-(--ui-text-primary)',
+								'rounded-xl bg-(--ui-bg-input)/60 px-3 py-2.5 text-xs text-(--ui-text-primary)',
 							children: [
 								jsx('div', {
-									className: 'font-semibold mb-1',
-									children: 'Deprecation Notice',
+									className:
+										'text-[10px] font-semibold uppercase tracking-wider text-(--ui-accent) mb-0.5',
+									children: 'Deprecated',
 								}),
 								jsx('div', {
-									className: 'text-(--ui-text-secondary)',
+									className: 'text-[11.5px] text-(--ui-text-secondary)',
 									children: doc.deprecation,
 								}),
 							],
@@ -1381,53 +1683,53 @@ function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
 
 				doc.abstract
 					? jsx('p', {
-							className: 'text-sm leading-relaxed text-(--ui-text-secondary)',
+							className:
+								'text-[12px] leading-relaxed text-(--ui-text-secondary)',
 							children: doc.abstract,
 						})
 					: null,
 
 				declaration
 					? jsxs('div', {
-							className: 'flex flex-col gap-1.5',
+							className: 'flex flex-col gap-1',
 							children: [
 								jsxs('div', {
-									className: 'flex items-center justify-between',
+									className: 'flex items-center justify-between px-0.5',
 									children: [
 										jsx('span', {
 											className:
-												'text-[11px] font-semibold uppercase tracking-wider text-(--ui-text-tertiary)',
-											children: 'Swift Declaration',
+												'text-[10px] font-medium uppercase tracking-wider text-(--ui-text-tertiary)',
+											children: 'Declaration',
 										}),
 										jsx(CopyButton, { text: declaration }),
 									],
 								}),
 								jsx('pre', {
 									className:
-										'rounded-lg border border-(--ui-stroke-secondary) bg-(--ui-bg-input)/50 p-3 text-xs font-mono text-(--ui-text-primary) overflow-x-auto whitespace-pre-wrap',
+										'rounded-xl bg-(--ui-bg-input)/45 p-3 text-[11px] font-mono text-(--ui-text-primary) overflow-x-auto whitespace-pre-wrap break-words leading-relaxed',
 									children: declaration,
 								}),
 							],
 						})
 					: null,
 
-				Array.isArray(doc.parameters) && doc.parameters.length
+				Array.isArray(doc.parameters) && doc.parameters.length > 0
 					? jsxs('div', {
-							className: 'flex flex-col gap-1.5',
+							className: 'flex flex-col gap-1',
 							children: [
 								jsx('span', {
 									className:
-										'text-[11px] font-semibold uppercase tracking-wider text-(--ui-text-tertiary)',
+										'text-[10px] font-medium uppercase tracking-wider text-(--ui-text-tertiary) px-0.5',
 									children: 'Parameters',
 								}),
 								jsxs('div', {
-									className:
-										'flex flex-col gap-1 text-xs text-(--ui-text-secondary)',
+									className: 'flex flex-col gap-1',
 									children: doc.parameters.map((paramLine, idx) =>
 										jsx(
 											'div',
 											{
 												className:
-													'rounded-md bg-(--ui-bg-input)/30 px-3 py-2 font-mono text-[11px]',
+													'rounded-lg bg-(--ui-bg-input)/35 px-2.5 py-1.5 font-mono text-[11px] text-(--ui-text-secondary) break-words',
 												children: paramLine,
 											},
 											`param-${idx}`,
@@ -1438,45 +1740,67 @@ function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
 						})
 					: null,
 
-				Array.isArray(doc.topics) && doc.topics.length
+				Array.isArray(doc.topics) && doc.topics.length > 0
 					? jsxs('div', {
-							className: 'flex flex-col gap-2 pt-1',
+							className: 'flex flex-col gap-2.5 pt-1',
 							children: [
 								jsx('span', {
 									className:
-										'text-[11px] font-semibold uppercase tracking-wider text-(--ui-text-tertiary)',
-									children: 'Related DocC Topics',
+										'text-[10px] font-medium uppercase tracking-wider text-(--ui-text-tertiary) px-0.5',
+									children: 'Topics',
 								}),
-								...doc.topics.slice(0, 3).map((sec) =>
+								...doc.topics.slice(0, 4).map((sec) =>
 									jsxs(
 										'div',
 										{
-											className:
-												'rounded-lg border border-(--ui-stroke-secondary) p-3 flex flex-col gap-1',
+											className: 'flex flex-col gap-0.5',
 											children: [
 												jsx('div', {
 													className:
-														'text-xs font-semibold text-(--ui-text-primary)',
+														'text-[11px] font-medium text-(--ui-text-secondary) px-1 mb-0.5',
 													children: sec.title,
 												}),
-												...(sec.items || []).map((it) =>
-													jsxs(
-														'div',
+												...(sec.items || []).slice(0, 6).map((it) => {
+													const canTap =
+														typeof onSelectTopic === 'function' && it.title;
+													return jsx(
+														'button',
 														{
+															type: 'button',
+															disabled: !canTap,
+															onClick: () => {
+																if (!canTap) return;
+																safeHaptic('tap');
+																onSelectTopic({
+																	title: it.title,
+																	path: it.url || '',
+																	framework: doc.framework,
+																	abstract: it.abstract || '',
+																});
+															},
 															className:
-																'text-[11px] text-(--ui-text-secondary)',
-															children: [
-																jsx('span', {
-																	className:
-																		'font-mono text-(--ui-text-primary)',
-																	children: it.title,
-																}),
-																it.abstract ? ` — ${it.abstract}` : '',
-															],
+																'group w-full text-left rounded-lg px-2 py-1.5 hover:bg-(--ui-control-hover-background)/60 transition-colors cursor-pointer bg-transparent border-0',
+															children: jsxs('div', {
+																className: 'flex flex-col gap-0.5',
+																children: [
+																	jsx('span', {
+																		className:
+																			'font-mono text-[11px] text-(--ui-text-primary) group-hover:text-(--ui-accent) transition-colors break-words',
+																		children: it.title,
+																	}),
+																	it.abstract
+																		? jsx('span', {
+																				className:
+																					'text-[10.5px] text-(--ui-text-tertiary) line-clamp-2',
+																				children: it.abstract,
+																			})
+																		: null,
+																],
+															}),
 														},
 														it.url || it.title,
-													),
-												),
+													);
+												}),
 											],
 										},
 										sec.title,
@@ -1621,1734 +1945,42 @@ function InlineAppleDocCard({
 	});
 }
 
-// --- Module: desktop/src/components/semantic/SemanticStatusBanner.js ---
+// --- Module: desktop/src/components/AppleDocsSettingsView.js ---
 /**
- * Apple Developer Documentation Studio — Semantic Status Banner
- */
-
-function SemanticStatusBanner({
-	config,
-	vectorCount = 0,
-	isHybridReady = false,
-	isOnline = false,
-}) {
-	return jsxs('div', {
-		style: {
-			display: 'grid',
-			gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-			gap: '12px',
-			padding: '16px',
-			borderRadius: '8px',
-			background: 'var(--ui-bg-secondary)',
-			border: '1px solid var(--ui-stroke-secondary)',
-		},
-		children: [
-			// Status 1: Semantic Engine State
-			jsxs('div', {
-				style: { display: 'flex', flexDirection: 'column', gap: '4px' },
-				children: [
-					jsx('span', {
-						style: {
-							fontSize: '11px',
-							textTransform: 'uppercase',
-							letterSpacing: '0.05em',
-							color: 'var(--ui-text-tertiary)',
-						},
-						children: 'Semantic Engine State',
-					}),
-					jsxs('div', {
-						style: {
-							display: 'flex',
-							alignItems: 'center',
-							gap: '8px',
-							marginTop: '2px',
-						},
-						children: [
-							jsx(StatusDot, {
-								tone: isHybridReady ? 'good' : isOnline ? 'warn' : 'muted',
-							}),
-							jsx('span', {
-								style: { fontWeight: 600, fontSize: '14px' },
-								children: isHybridReady
-									? 'Hybrid (RRF 768-d Active)'
-									: 'Lexical BM25 (Vectors Needed)',
-							}),
-						],
-					}),
-				],
-			}),
-			// Status 2: Hydrated Vectors
-			jsxs('div', {
-				style: { display: 'flex', flexDirection: 'column', gap: '4px' },
-				children: [
-					jsx('span', {
-						style: {
-							fontSize: '11px',
-							textTransform: 'uppercase',
-							letterSpacing: '0.05em',
-							color: 'var(--ui-text-tertiary)',
-						},
-						children: 'Hydrated Vectors',
-					}),
-					jsxs('div', {
-						style: {
-							display: 'flex',
-							alignItems: 'center',
-							gap: '6px',
-							marginTop: '2px',
-						},
-						children: [
-							jsx('span', {
-								style: { fontWeight: 600, fontSize: '14px' },
-								children: `${vectorCount.toLocaleString()} items`,
-							}),
-							jsx(Badge, {
-								variant: isHybridReady ? 'success' : 'warn',
-								children: isHybridReady
-									? 'Complete'
-									: `${vectorCount}/${config.minSemanticItems || 100}`,
-							}),
-						],
-					}),
-				],
-			}),
-			// Status 3: Configured Provider
-			jsxs('div', {
-				style: { display: 'flex', flexDirection: 'column', gap: '4px' },
-				children: [
-					jsx('span', {
-						style: {
-							fontSize: '11px',
-							textTransform: 'uppercase',
-							letterSpacing: '0.05em',
-							color: 'var(--ui-text-tertiary)',
-						},
-						children: 'Configured Provider',
-					}),
-					jsxs('div', {
-						style: {
-							display: 'flex',
-							alignItems: 'center',
-							gap: '6px',
-							marginTop: '2px',
-						},
-						children: [
-							jsx(Badge, {
-								variant: 'outline',
-								children: config.provider.toUpperCase(),
-							}),
-							jsx('span', {
-								style: {
-									fontSize: '12px',
-									color: 'var(--ui-text-secondary)',
-								},
-								children: `${config.dimensions}-d`,
-							}),
-						],
-					}),
-				],
-			}),
-			// Status 4: Hardware Acceleration
-			jsxs('div', {
-				style: { display: 'flex', flexDirection: 'column', gap: '4px' },
-				children: [
-					jsx('span', {
-						style: {
-							fontSize: '11px',
-							textTransform: 'uppercase',
-							letterSpacing: '0.05em',
-							color: 'var(--ui-text-tertiary)',
-						},
-						children: 'Hardware Acceleration',
-					}),
-					jsxs('div', {
-						style: {
-							display: 'flex',
-							alignItems: 'center',
-							gap: '6px',
-							marginTop: '2px',
-						},
-						children: [
-							jsx(Codicon, { name: 'chip', style: { fontSize: '14px' } }),
-							jsx('span', {
-								style: { fontSize: '13px', fontWeight: 500 },
-								children: config.metalAcceleration
-									? 'Apple Silicon Metal GPU'
-									: 'CPU Only',
-							}),
-						],
-					}),
-				],
-			}),
-		],
-	});
-}
-
-// --- Module: desktop/src/components/semantic/SemanticProviderSection.js ---
-/**
- * Apple Developer Documentation Studio — Semantic Provider Section
- */
-
-function SemanticProviderSection({ ctx, config, updateField }) {
-	return jsxs('section', {
-		style: {
-			display: 'flex',
-			flexDirection: 'column',
-			gap: '14px',
-			padding: '16px',
-			borderRadius: '8px',
-			background: 'var(--ui-bg-primary)',
-			border: '1px solid var(--ui-stroke-secondary)',
-		},
-		children: [
-			jsxs('div', {
-				style: {
-					display: 'flex',
-					justifyContent: 'space-between',
-					alignItems: 'flex-start',
-					flexWrap: 'wrap',
-					gap: '8px',
-				},
-				children: [
-					jsxs('div', {
-						children: [
-							jsx('h3', {
-								style: { margin: 0, fontSize: '15px', fontWeight: 600 },
-								children: '1. Embedding Provider Selection',
-							}),
-							jsx('p', {
-								style: {
-									margin: '4px 0 0',
-									fontSize: '12px',
-									color: 'var(--ui-text-secondary)',
-								},
-								children:
-									'Choose how semantic queries are converted to vector embeddings in standalone Node MCP & .env exports.',
-							}),
-						],
-					}),
-					jsx(Badge, {
-						variant: 'outline',
-						children: 'Node MCP / .env Export',
-					}),
-				],
-			}),
-			jsx(SegmentedControl, {
-				value: config.provider,
-				onChange: (val) => updateField('provider', val),
-				options: PROVIDER_OPTIONS.map((p) => ({
-					id: p.id,
-					label: p.label.split(' ')[0],
-				})),
-			}),
-			// Provider Description Cards
-			jsxs('div', {
-				style: {
-					display: 'grid',
-					gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-					gap: '10px',
-				},
-				children: PROVIDER_OPTIONS.map((p) =>
-					jsxs(
-						'button',
-						{
-							type: 'button',
-							'aria-pressed': config.provider === p.id,
-							onClick: () => updateField('provider', p.id),
-							style: {
-								padding: '12px',
-								borderRadius: '6px',
-								cursor: 'pointer',
-								textAlign: 'left',
-								color: 'var(--ui-text-primary)',
-								border:
-									config.provider === p.id
-										? '2px solid var(--ui-accent)'
-										: '1px solid var(--ui-stroke-secondary)',
-								background:
-									config.provider === p.id
-										? 'var(--ui-bg-secondary)'
-										: 'transparent',
-								transition: 'all 0.15s ease',
-							},
-							children: [
-								jsxs('div', {
-									style: {
-										display: 'flex',
-										alignItems: 'center',
-										justifyContent: 'space-between',
-										marginBottom: '6px',
-									},
-									children: [
-										jsx('strong', {
-											style: { fontSize: '13px' },
-											children: p.label,
-										}),
-										config.provider === p.id &&
-											jsx(Codicon, {
-												name: 'check',
-												style: { color: 'var(--ui-accent)' },
-											}),
-									],
-								}),
-								jsx('p', {
-									style: {
-										margin: 0,
-										fontSize: '11px',
-										color: 'var(--ui-text-secondary)',
-										lineHeight: '1.4',
-									},
-									children: p.desc,
-								}),
-							],
-						},
-						p.id,
-					),
-				),
-			}),
-
-			// Local GGUF Provider Details
-			(config.provider === 'local' || config.provider === 'auto') &&
-				jsxs('div', {
-					style: {
-						display: 'flex',
-						flexDirection: 'column',
-						gap: '12px',
-						padding: '14px',
-						borderRadius: '6px',
-						background: 'var(--ui-bg-secondary)',
-					},
-					children: [
-						jsxs('div', {
-							style: {
-								display: 'flex',
-								justifyContent: 'space-between',
-								alignItems: 'center',
-							},
-							children: [
-								jsxs('div', {
-									children: [
-										jsx('label', {
-											htmlFor: 'apple-docs-local-model-path',
-											style: {
-												fontSize: '13px',
-												fontWeight: 600,
-												display: 'block',
-											},
-											children: 'Local GGUF Model Path',
-										}),
-										jsx('p', {
-											style: {
-												margin: 0,
-												fontSize: '11px',
-												color: 'var(--ui-text-secondary)',
-											},
-											children:
-												'Path to Google DeepMind EmbeddingGemma-2 Q8_0 GGUF (768-d).',
-										}),
-									],
-								}),
-								jsx(CopyButton, {
-									text: 'apple-doc-plugin download-model',
-									children: 'Copy Download CLI',
-								}),
-							],
-						}),
-						jsx(Input, {
-							id: 'apple-docs-local-model-path',
-							value: config.localModelPath,
-							placeholder:
-								'./data/embeddinggemma-2-Q8_0.gguf or $HOME/.cache/apple-docs/model.gguf',
-							onChange: (e) =>
-								updateField('localModelPath', e.target?.value || ''),
-						}),
-						jsxs('div', {
-							style: {
-								display: 'flex',
-								justifyContent: 'space-between',
-								alignItems: 'center',
-							},
-							children: [
-								jsxs('div', {
-									children: [
-										jsx('span', {
-											style: { fontSize: '13px', fontWeight: 500 },
-											children: 'Apple Silicon Metal GPU Acceleration',
-										}),
-										jsx('p', {
-											style: {
-												margin: 0,
-												fontSize: '11px',
-												color: 'var(--ui-text-tertiary)',
-											},
-											children:
-												'Uses Metal GPU shaders via node-llama-cpp for sub-10ms query embeddings.',
-										}),
-									],
-								}),
-								jsx(Switch, {
-									'aria-label': 'Apple Silicon Metal GPU Acceleration',
-									checked: config.metalAcceleration,
-									onCheckedChange: (val) =>
-										updateField('metalAcceleration', Boolean(val)),
-								}),
-							],
-						}),
-					],
-				}),
-
-			// Gemini API Provider Details
-			(config.provider === 'gemini' || config.provider === 'auto') &&
-				jsxs('div', {
-					style: {
-						display: 'flex',
-						flexDirection: 'column',
-						gap: '12px',
-						padding: '14px',
-						borderRadius: '6px',
-						background: 'var(--ui-bg-secondary)',
-					},
-					children: [
-						jsxs('div', {
-							style: {
-								display: 'flex',
-								justifyContent: 'space-between',
-								alignItems: 'center',
-							},
-							children: [
-								jsxs('div', {
-									children: [
-										jsx('strong', {
-											style: { fontSize: '13px' },
-											children: 'Google Gemini API Key',
-										}),
-										jsx('p', {
-											style: {
-												margin: 0,
-												fontSize: '11px',
-												color: 'var(--ui-text-secondary)',
-											},
-											children:
-												'Used for models/gemini-embedding-2 (768-d) multimodal indexing.',
-										}),
-									],
-								}),
-								jsx(Button, {
-									variant: 'ghost',
-									size: 'sm',
-									onClick: () =>
-										safeOpenExternal(ctx, 'https://aistudio.google.com/'),
-									children: jsxs('span', {
-										style: {
-											display: 'flex',
-											alignItems: 'center',
-											gap: '4px',
-										},
-										children: [
-											jsx(Codicon, { name: 'link-external' }),
-											'Get Free Key',
-										],
-									}),
-								}),
-							],
-						}),
-						jsxs('div', {
-							style: {
-								display: 'flex',
-								justifyContent: 'space-between',
-								alignItems: 'center',
-								gap: '10px',
-								padding: '10px 12px',
-								borderRadius: '6px',
-								background: 'var(--ui-bg-primary)',
-								border: '1px solid var(--ui-stroke-secondary)',
-							},
-							children: [
-								jsxs('div', {
-									style: {
-										display: 'flex',
-										flexDirection: 'column',
-										gap: '2px',
-									},
-									children: [
-										jsx('span', {
-											style: { fontSize: '12px', fontWeight: 500 },
-											children: 'Managed by Hermes Profile Secrets',
-										}),
-										jsx('p', {
-											style: {
-												margin: 0,
-												fontSize: '11px',
-												color: 'var(--ui-text-secondary)',
-											},
-											children:
-												'Set GEMINI_API_KEY in your Hermes profile .env — read strictly via services.secrets and never saved in plugin storage (ambient ADC is disabled under Hermes).',
-										}),
-									],
-								}),
-								jsx(CopyButton, {
-									text: 'GEMINI_API_KEY=',
-									children: 'Copy Env Name',
-								}),
-							],
-						}),
-					],
-				}),
-		],
-	});
-}
-
-// --- Module: desktop/src/components/semantic/SemanticDimensionsSection.js ---
-/**
- * Apple Developer Documentation Studio — Semantic Dimensions Section
- */
-
-function SemanticDimensionsSection({ config, updateField }) {
-	return jsxs('section', {
-		style: {
-			display: 'flex',
-			flexDirection: 'column',
-			gap: '14px',
-			padding: '16px',
-			borderRadius: '8px',
-			background: 'var(--ui-bg-primary)',
-			border: '1px solid var(--ui-stroke-secondary)',
-		},
-		children: [
-			jsxs('div', {
-				style: {
-					display: 'flex',
-					justifyContent: 'space-between',
-					alignItems: 'flex-start',
-					flexWrap: 'wrap',
-					gap: '8px',
-				},
-				children: [
-					jsxs('div', {
-						children: [
-							jsx('h3', {
-								style: { margin: 0, fontSize: '15px', fontWeight: 600 },
-								children: '2. Vector Dimensions (Matryoshka MRL)',
-							}),
-							jsx('p', {
-								style: {
-									margin: '4px 0 0',
-									fontSize: '12px',
-									color: 'var(--ui-text-secondary)',
-								},
-								children:
-									'Embedding dimensions for standalone Node MCP & .env exports must match stored corpus vectors in SQLite. 768-d is the canonical standard.',
-							}),
-						],
-					}),
-					jsx(Badge, {
-						variant: 'outline',
-						children: 'Node MCP / .env Export',
-					}),
-				],
-			}),
-			jsxs('div', {
-				style: {
-					display: 'flex',
-					alignItems: 'center',
-					gap: '12px',
-					flexWrap: 'wrap',
-				},
-				children: [
-					jsx('label', {
-						htmlFor: 'apple-docs-dimensions-select',
-						style: { fontSize: '13px', fontWeight: 500, minWidth: '130px' },
-						children: 'Target Dimensions:',
-					}),
-					jsx(Select, {
-						value: String(config.dimensions),
-						onValueChange: (val) => updateField('dimensions', Number(val)),
-						children: jsxs(Fragment, {
-							children: [
-								jsx(SelectTrigger, {
-									id: 'apple-docs-dimensions-select',
-									style: { width: '280px' },
-									children: jsx(SelectValue, {
-										placeholder: 'Select vector width',
-									}),
-								}),
-								jsx(SelectContent, {
-									children: DIMENSION_OPTIONS.map((d) =>
-										jsx(
-											SelectItem,
-											{
-												value: d.id,
-												children: d.label,
-											},
-											d.id,
-										),
-									),
-								}),
-							],
-						}),
-					}),
-					Number(config.dimensions) !== 768 &&
-						jsx(Badge, {
-							variant: 'warn',
-							children: 'Dimension mismatch requires re-embedding index',
-						}),
-				],
-			}),
-		],
-	});
-}
-
-// --- Module: desktop/src/components/semantic/SemanticTuningSection.js ---
-/**
- * Apple Developer Documentation Studio — Semantic Tuning & Fusion Section
- */
-
-function SemanticTuningSection({ config, updateField }) {
-	return jsxs('section', {
-		style: {
-			display: 'flex',
-			flexDirection: 'column',
-			gap: '14px',
-			padding: '16px',
-			borderRadius: '8px',
-			background: 'var(--ui-bg-primary)',
-			border: '1px solid var(--ui-stroke-secondary)',
-		},
-		children: [
-			jsxs('div', {
-				children: [
-					jsx('h3', {
-						style: { margin: 0, fontSize: '15px', fontWeight: 600 },
-						children: '3. Ranking & Hybrid Fusion (RRF) Dial',
-					}),
-					jsx('p', {
-						style: {
-							margin: '4px 0 0',
-							fontSize: '12px',
-							color: 'var(--ui-text-secondary)',
-						},
-						children:
-							'Search Bias & Max Results apply immediately in the live Desktop sandbox; threshold & vector import knobs configure standalone Node MCP / .env exports.',
-					}),
-				],
-			}),
-			jsxs('div', {
-				style: {
-					display: 'grid',
-					gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-					gap: '16px',
-				},
-				children: [
-					jsxs('div', {
-						style: { display: 'flex', flexDirection: 'column', gap: '6px' },
-						children: [
-							jsxs('div', {
-								style: {
-									display: 'flex',
-									alignItems: 'center',
-									justifyContent: 'space-between',
-									gap: '6px',
-								},
-								children: [
-									jsx('span', {
-										style: { fontSize: '13px', fontWeight: 500 },
-										children: 'Search Bias (preferSemantic)',
-									}),
-									jsx(Badge, {
-										variant: 'success',
-										children: 'Live Sandbox',
-									}),
-								],
-							}),
-							jsx(SegmentedControl, {
-								value: config.preferSemantic ? 'semantic' : 'lexical',
-								onChange: (val) =>
-									updateField('preferSemantic', val === 'semantic'),
-								options: [
-									{ id: 'semantic', label: 'Semantic (Hybrid)' },
-									{ id: 'lexical', label: 'Lexical (FTS5)' },
-								],
-							}),
-						],
-					}),
-					jsxs('div', {
-						style: { display: 'flex', flexDirection: 'column', gap: '6px' },
-						children: [
-							jsxs('div', {
-								style: {
-									display: 'flex',
-									alignItems: 'center',
-									justifyContent: 'space-between',
-									gap: '6px',
-								},
-								children: [
-									jsx('label', {
-										htmlFor: 'apple-docs-max-results',
-										style: { fontSize: '13px', fontWeight: 500 },
-										children: `Max Results Limit: ${config.maxResults}`,
-									}),
-									jsx(Badge, {
-										variant: 'success',
-										children: 'Live Sandbox',
-									}),
-								],
-							}),
-							jsx(Input, {
-								id: 'apple-docs-max-results',
-								type: 'number',
-								step: '5',
-								min: '5',
-								max: '100',
-								value: String(config.maxResults),
-								onChange: (e) => {
-									const parsed = parseInt(e.target?.value || '20', 10);
-									updateField(
-										'maxResults',
-										Number.isFinite(parsed)
-											? Math.min(100, Math.max(5, parsed))
-											: 20,
-									);
-								},
-							}),
-						],
-					}),
-					jsxs('div', {
-						style: { display: 'flex', flexDirection: 'column', gap: '6px' },
-						children: [
-							jsxs('div', {
-								style: {
-									display: 'flex',
-									alignItems: 'center',
-									justifyContent: 'space-between',
-									gap: '6px',
-								},
-								children: [
-									jsx('label', {
-										htmlFor: 'apple-docs-min-similarity',
-										style: { fontSize: '13px', fontWeight: 500 },
-										children: `Cosine Floor (minSimilarity: ${config.minSimilarity})`,
-									}),
-									jsx(Badge, {
-										variant: 'outline',
-										children: 'Node MCP',
-									}),
-								],
-							}),
-							jsx(Input, {
-								id: 'apple-docs-min-similarity',
-								type: 'number',
-								step: '0.01',
-								min: '0.40',
-								max: '0.95',
-								value: String(config.minSimilarity),
-								onChange: (e) => {
-									const parsed = parseFloat(e.target?.value || '0.65');
-									updateField(
-										'minSimilarity',
-										Number.isFinite(parsed) ? parsed : 0.65,
-									);
-								},
-							}),
-						],
-					}),
-					jsxs('div', {
-						style: { display: 'flex', flexDirection: 'column', gap: '6px' },
-						children: [
-							jsxs('div', {
-								style: {
-									display: 'flex',
-									alignItems: 'center',
-									justifyContent: 'space-between',
-									gap: '6px',
-								},
-								children: [
-									jsx('label', {
-										htmlFor: 'apple-docs-min-semantic-items',
-										style: { fontSize: '13px', fontWeight: 500 },
-										children: `Activation Threshold (minSemanticItems: ${config.minSemanticItems})`,
-									}),
-									jsx(Badge, {
-										variant: 'outline',
-										children: 'Node MCP',
-									}),
-								],
-							}),
-							jsx(Input, {
-								id: 'apple-docs-min-semantic-items',
-								type: 'number',
-								step: '10',
-								min: '10',
-								max: '1000',
-								value: String(config.minSemanticItems),
-								onChange: (e) => {
-									const parsed = parseInt(e.target?.value || '100', 10);
-									updateField(
-										'minSemanticItems',
-										Number.isFinite(parsed) ? parsed : 100,
-									);
-								},
-							}),
-						],
-					}),
-				],
-			}),
-			// Toggles row
-			jsxs('div', {
-				style: {
-					display: 'flex',
-					flexDirection: 'column',
-					gap: '10px',
-					marginTop: '4px',
-				},
-				children: [
-					jsxs('div', {
-						style: {
-							display: 'flex',
-							justifyContent: 'space-between',
-							alignItems: 'center',
-						},
-						children: [
-							jsxs('div', {
-								children: [
-									jsx('span', {
-										style: { fontSize: '13px', fontWeight: 500 },
-										children: 'Cross-Framework Idiom Expansion',
-									}),
-									jsx('p', {
-										style: {
-											margin: 0,
-											fontSize: '11px',
-											color: 'var(--ui-text-tertiary)',
-										},
-										children:
-											'Expands React/Android terms (e.g. "useEffect", "SharedPreferences") to Apple equivalents.',
-									}),
-								],
-							}),
-							jsx(Switch, {
-								'aria-label': 'Cross-Framework Idiom Expansion',
-								checked: config.enableIdiomExpansion,
-								onCheckedChange: (val) =>
-									updateField('enableIdiomExpansion', Boolean(val)),
-							}),
-						],
-					}),
-					jsxs('div', {
-						style: {
-							display: 'flex',
-							justifyContent: 'space-between',
-							alignItems: 'center',
-						},
-						children: [
-							jsxs('div', {
-								children: [
-									jsx('span', {
-										style: { fontSize: '13px', fontWeight: 500 },
-										children: 'Zero-Step Vector Auto-Import (.env export)',
-									}),
-									jsx('p', {
-										style: {
-											margin: 0,
-											fontSize: '11px',
-											color: 'var(--ui-text-tertiary)',
-										},
-										children:
-											'Controls APPLE_DOCS_SKIP_AUTO_IMPORT in exported Node MCP / .env configs.',
-									}),
-								],
-							}),
-							jsx(Switch, {
-								'aria-label': 'Zero-Step Vector Auto-Import',
-								checked: config.autoImportVectors,
-								onCheckedChange: (val) =>
-									updateField('autoImportVectors', Boolean(val)),
-							}),
-						],
-					}),
-				],
-			}),
-		],
-	});
-}
-
-// --- Module: desktop/src/components/semantic/SemanticSandboxSection.js ---
-/**
- * Apple Developer Documentation Studio — Semantic Search Sandbox Section
- */
-
-function formatSandboxScore(rawScore) {
-	if (typeof rawScore !== 'number' || !Number.isFinite(rawScore)) return null;
-	return rawScore < 0.1 ? rawScore.toFixed(4) : rawScore.toFixed(2);
-}
-
-function SemanticSandboxSection({
-	ctx = null,
-	config = null,
-	sandboxQuery: controlledQuery,
-	setSandboxQuery: controlledSetQuery,
-	handleRunSandbox: controlledRun,
-	sandboxMutation: controlledMutation,
-}) {
-	const [localQuery, setLocalQuery] = useState(PRESET_SEMANTIC_QUERIES[0]);
-	const [latestResult, setLatestResult] = useState(null);
-	const [reqTracker] = useState(() => ({ seq: 0 }));
-
-	const internalMutation = useMutation({
-		mutationFn: async ({ queryText, seq }) => {
-			const res = await fetchPluginSearch(ctx, {
-				q: queryText,
-				mode: config?.preferSemantic === false ? 'lexical' : 'semantic',
-				limit: config?.maxResults || 20,
-			});
-			const payload = res?.data || null;
-			if (seq === reqTracker.seq) {
-				setLatestResult(payload);
-			}
-			return payload;
-		},
-	});
-
-	const sandboxQuery =
-		controlledQuery !== undefined ? controlledQuery : localQuery;
-	const setSandboxQuery = controlledSetQuery || setLocalQuery;
-	const activeMutation = controlledMutation || internalMutation;
-	const resultData = controlledMutation
-		? controlledMutation.data
-		: latestResult || internalMutation.data;
-
-	const runSandbox = (overrideQuery) => {
-		if (typeof controlledRun === 'function') {
-			controlledRun(overrideQuery);
-			return;
-		}
-		safeHaptic('tap');
-		const q = (overrideQuery ?? sandboxQuery ?? '').trim();
-		if (!q || activeMutation.isPending) return;
-		const seq = ++reqTracker.seq;
-		internalMutation.mutate({ queryText: q, seq });
-	};
-
-	return jsxs('section', {
-		style: {
-			display: 'flex',
-			flexDirection: 'column',
-			gap: '14px',
-			padding: '16px',
-			borderRadius: '8px',
-			background: 'var(--ui-bg-primary)',
-			border: '1px solid var(--ui-stroke-secondary)',
-		},
-		children: [
-			jsxs('div', {
-				children: [
-					jsx('h3', {
-						style: { margin: 0, fontSize: '15px', fontWeight: 600 },
-						children: '4. Live Semantic Search Sandbox',
-					}),
-					jsx('p', {
-						style: {
-							margin: '4px 0 0',
-							fontSize: '12px',
-							color: 'var(--ui-text-secondary)',
-						},
-						children:
-							'Test your live Desktop search bias and result limit against the active corpus and inspect returned ranking scores.',
-					}),
-				],
-			}),
-			// Presets
-			jsxs('div', {
-				style: { display: 'flex', flexWrap: 'wrap', gap: '6px' },
-				children: PRESET_SEMANTIC_QUERIES.map((preset) =>
-					jsx(
-						Button,
-						{
-							variant: sandboxQuery === preset ? 'secondary' : 'ghost',
-							size: 'sm',
-							onClick: () => {
-								setSandboxQuery(preset);
-								runSandbox(preset);
-							},
-							children: preset,
-						},
-						preset,
-					),
-				),
-			}),
-			// Input and Run
-			jsxs('div', {
-				style: { display: 'flex', flexDirection: 'column', gap: '6px' },
-				children: [
-					jsx('label', {
-						htmlFor: 'apple-docs-sandbox-query',
-						style: {
-							fontSize: '12px',
-							fontWeight: 500,
-							color: 'var(--ui-text-secondary)',
-						},
-						children: 'Sandbox Query',
-					}),
-					jsxs('div', {
-						style: { display: 'flex', gap: '8px' },
-						children: [
-							jsx(Input, {
-								id: 'apple-docs-sandbox-query',
-								value: sandboxQuery,
-								placeholder: 'Type behavioral query...',
-								style: { flex: 1 },
-								onChange: (e) => setSandboxQuery(e.target?.value || ''),
-								onKeyDown: (e) => {
-									if (e.key === 'Enter') runSandbox();
-								},
-							}),
-							jsx(Button, {
-								variant: 'default',
-								onClick: () => runSandbox(),
-								disabled: activeMutation.isPending,
-								children: activeMutation.isPending
-									? 'Searching...'
-									: 'Run Query',
-							}),
-						],
-					}),
-				],
-			}),
-			// Sandbox Results
-			resultData &&
-				jsxs('div', {
-					style: {
-						display: 'flex',
-						flexDirection: 'column',
-						gap: '8px',
-						padding: '12px',
-						borderRadius: '6px',
-						background: 'var(--ui-bg-secondary)',
-						maxHeight: '300px',
-						overflowY: 'auto',
-					},
-					children: [
-						jsxs('div', {
-							style: {
-								display: 'flex',
-								justifyContent: 'space-between',
-								alignItems: 'center',
-							},
-							children: [
-								jsxs('span', {
-									style: {
-										fontSize: '12px',
-										color: 'var(--ui-text-secondary)',
-									},
-									children: [
-										`Returned ${resultData.results?.length || 0} hits in `,
-										jsx('strong', {
-											children: `${resultData.latencyMs ?? 0}ms`,
-										}),
-										` (${resultData.mode || 'semantic'})`,
-									],
-								}),
-								resultData.offlineFallback &&
-									jsx(Badge, {
-										variant: 'warn',
-										children: 'Offline Fallback',
-									}),
-							],
-						}),
-						(resultData.results || []).map((hit, idx) => {
-							const displayScore = formatSandboxScore(hit.score);
-							return jsxs(
-								'div',
-								{
-									style: {
-										display: 'flex',
-										justifyContent: 'space-between',
-										alignItems: 'center',
-										padding: '8px 10px',
-										borderRadius: '4px',
-										background: 'var(--ui-bg-primary)',
-										border: '1px solid var(--ui-stroke-secondary)',
-									},
-									children: [
-										jsxs('div', {
-											style: {
-												display: 'flex',
-												flexDirection: 'column',
-												gap: '2px',
-											},
-											children: [
-												jsxs('div', {
-													style: {
-														display: 'flex',
-														alignItems: 'center',
-														gap: '6px',
-													},
-													children: [
-														jsx('strong', {
-															style: { fontSize: '13px' },
-															children: hit.title,
-														}),
-														jsx(Badge, {
-															variant: 'outline',
-															children: hit.framework,
-														}),
-													],
-												}),
-												jsx('span', {
-													style: {
-														fontSize: '11px',
-														color: 'var(--ui-text-secondary)',
-													},
-													children:
-														hit.abstract || 'Apple Developer Documentation',
-												}),
-											],
-										}),
-										displayScore !== null &&
-											jsx(Badge, {
-												variant: 'default',
-												children: `Score: ${displayScore}`,
-											}),
-									],
-								},
-								hit.id || hit.path || `hit-${idx}`,
-							);
-						}),
-					],
-				}),
-		],
-	});
-}
-
-// --- Module: desktop/src/components/semantic/SemanticIndexingSection.js ---
-/**
- * Apple Developer Documentation Studio — Semantic Indexing & Sources Section
- */
-
-function SemanticIndexingSection({
-	activeStats,
-	vectorCount = 0,
-	isHybridReady = false,
-	doccPath: controlledPath,
-	setDoccPath: controlledSetPath,
-	doccFramework: controlledFramework,
-	setDoccFramework: controlledSetFramework,
-	doccDryRun: controlledDryRun,
-	setDoccDryRun: controlledSetDryRun,
-	doccCommand: controlledCommand,
-}) {
-	const [localPath, setLocalPath] = useState('');
-	const [localFramework, setLocalFramework] = useState('');
-	const [localDryRun, setLocalDryRun] = useState(false);
-
-	const doccPath = controlledPath !== undefined ? controlledPath : localPath;
-	const setDoccPath = controlledSetPath || setLocalPath;
-	const doccFramework =
-		controlledFramework !== undefined ? controlledFramework : localFramework;
-	const setDoccFramework = controlledSetFramework || setLocalFramework;
-	const doccDryRun =
-		controlledDryRun !== undefined ? controlledDryRun : localDryRun;
-	const setDoccDryRun = controlledSetDryRun || setLocalDryRun;
-
-	const computedCommand = useMemo(
-		() =>
-			generateDoccIndexCommand({
-				path: doccPath,
-				framework: doccFramework,
-				dryRun: doccDryRun,
-			}),
-		[doccPath, doccFramework, doccDryRun],
-	);
-	const doccCommand =
-		controlledCommand !== undefined ? controlledCommand : computedCommand;
-
-	const symbolCountLabel =
-		typeof activeStats?.symbolCount === 'number'
-			? activeStats.symbolCount.toLocaleString()
-			: '—';
-	const frameworkCount =
-		typeof activeStats?.frameworkCount === 'number'
-			? activeStats.frameworkCount
-			: Array.isArray(activeStats?.frameworks)
-				? activeStats.frameworks.length
-				: null;
-	const frameworkBadge =
-		frameworkCount !== null ? `${frameworkCount} Frameworks` : 'Corpus Offline';
-	const ftsHealthy =
-		activeStats?.ftsHealthy !== undefined
-			? Boolean(activeStats.ftsHealthy)
-			: Boolean(activeStats?.ok);
-	const hasLiveStats = Boolean(activeStats && activeStats.ok);
-	const dbSizeLabel =
-		typeof activeStats?.dbSizeMb === 'number' &&
-		Number.isFinite(activeStats.dbSizeMb)
-			? `${activeStats.dbSizeMb.toFixed(1)} MB`
-			: 'Unavailable';
-	const dbModeLabel = activeStats?.dbMode || 'Read-Only URI';
-
-	const metrics = [
-		{
-			id: 'symbols',
-			label: 'Indexed Symbols',
-			value: jsx('strong', {
-				style: { fontSize: '15px' },
-				children: symbolCountLabel,
-			}),
-			extra: jsx(Badge, {
-				variant: 'default',
-				children: frameworkBadge,
-			}),
-		},
-		{
-			id: 'vectors',
-			label: 'Semantic Vectors',
-			value: jsx('strong', {
-				style: { fontSize: '15px' },
-				children: vectorCount.toLocaleString(),
-			}),
-			extra: jsx(Badge, {
-				variant: isHybridReady ? 'success' : 'warn',
-				children: isHybridReady ? 'Hybrid Active' : 'Lexical Only',
-			}),
-		},
-		{
-			id: 'fts',
-			label: 'FTS5 Index Health',
-			value: jsx(StatusDot, {
-				tone: ftsHealthy ? 'good' : hasLiveStats ? 'warn' : 'muted',
-			}),
-			extra: jsx('span', {
-				style: { fontSize: '13px', fontWeight: 500 },
-				children: ftsHealthy
-					? 'FTS5 Healthy'
-					: hasLiveStats
-						? 'Verification Needed'
-						: 'Offline',
-			}),
-		},
-		{
-			id: 'storage',
-			label: 'Storage Footprint',
-			value: jsx('strong', {
-				style: { fontSize: '15px' },
-				children: dbSizeLabel,
-			}),
-			extra: jsx('span', {
-				style: {
-					fontSize: '11px',
-					color: 'var(--ui-text-secondary)',
-				},
-				children: dbModeLabel,
-			}),
-		},
-	];
-
-	const cliCards = [
-		{
-			id: 'download-vectors',
-			icon: 'cloud-download',
-			title: 'Download 768-d Vector Bundle',
-			desc: 'Imports pre-computed verified 768-d vectors into runtime SQLite without local compute or API calls.',
-			badgeVariant: isHybridReady ? 'success' : 'default',
-			badgeText: isHybridReady ? 'Installed' : 'Ready',
-			command: 'apple-doc-plugin download-vectors',
-		},
-		{
-			id: 'download-model',
-			icon: 'file-binary',
-			title: 'Download Local GGUF Model',
-			desc: 'Downloads Google DeepMind EmbeddingGemma 2 (~270MB) for Apple Silicon Metal GPU offline inference.',
-			badgeVariant: 'outline',
-			badgeText: 'Metal GPU',
-			command: 'apple-doc-plugin download-model',
-		},
-		{
-			id: 'doctor',
-			icon: 'heart',
-			title: 'Verify Index Health (Doctor)',
-			desc: 'Audits database file size, symbol classifications, vector dimensions, and provider readiness.',
-			badgeVariant: ftsHealthy ? 'success' : 'warn',
-			badgeText: ftsHealthy
-				? 'Healthy'
-				: hasLiveStats
-					? 'Check Needed'
-					: 'Offline',
-			command: 'apple-doc-plugin doctor',
-		},
-		{
-			id: 'rebuild',
-			icon: 'sync',
-			title: 'Re-Index from Apple Documentation',
-			desc: 'Crawls Apple developer tutorials & symbol index feeds, extracts previews, and re-embeds.',
-			badgeVariant: 'outline',
-			badgeText: 'Full Crawl',
-			command: 'npm run build:index -- --embed',
-		},
-	];
-
-	return jsxs('section', {
-		style: {
-			display: 'flex',
-			flexDirection: 'column',
-			gap: '16px',
-			padding: '16px',
-			borderRadius: '8px',
-			background: 'var(--ui-bg-primary)',
-			border: '1px solid var(--ui-stroke-secondary)',
-		},
-		children: [
-			// Section Header
-			jsxs('div', {
-				style: {
-					display: 'flex',
-					justifyContent: 'space-between',
-					alignItems: 'flex-start',
-					flexWrap: 'wrap',
-					gap: '8px',
-				},
-				children: [
-					jsxs('div', {
-						children: [
-							jsx('h3', {
-								style: { margin: 0, fontSize: '15px', fontWeight: 600 },
-								children: '5. Documentation Indexing & Corpus Sources',
-							}),
-							jsx('p', {
-								style: {
-									margin: '4px 0 0',
-									fontSize: '12px',
-									color: 'var(--ui-text-secondary)',
-								},
-								children:
-									'Manage offline Apple documentation sources, index custom Xcode .doccarchive bundles, download vector packages, or run database verification.',
-							}),
-						],
-					}),
-					jsx(Badge, {
-						variant: 'outline',
-						children: 'Offline SQLite Corpus',
-					}),
-				],
-			}),
-
-			// Corpus Metrics Overview
-			jsxs('div', {
-				style: {
-					display: 'grid',
-					gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-					gap: '10px',
-					padding: '12px',
-					borderRadius: '6px',
-					background: 'var(--ui-bg-secondary)',
-					border: '1px solid var(--ui-stroke-secondary)',
-				},
-				children: metrics.map((metric) =>
-					jsxs(
-						'div',
-						{
-							style: { display: 'flex', flexDirection: 'column', gap: '2px' },
-							children: [
-								jsx('span', {
-									style: {
-										fontSize: '11px',
-										color: 'var(--ui-text-tertiary)',
-										textTransform: 'uppercase',
-									},
-									children: metric.label,
-								}),
-								jsxs('div', {
-									style: {
-										display: 'flex',
-										alignItems: 'center',
-										gap: '6px',
-									},
-									children: [metric.value, metric.extra],
-								}),
-							],
-						},
-						metric.id,
-					),
-				),
-			}),
-
-			// Card 1: Xcode & DocC Archive Indexer
-			jsxs('div', {
-				style: {
-					display: 'flex',
-					flexDirection: 'column',
-					gap: '12px',
-					padding: '14px',
-					borderRadius: '6px',
-					background: 'var(--ui-bg-secondary)',
-					border: '1px solid var(--ui-stroke-secondary)',
-				},
-				children: [
-					jsxs('div', {
-						style: {
-							display: 'flex',
-							justifyContent: 'space-between',
-							alignItems: 'flex-start',
-							flexWrap: 'wrap',
-							gap: '8px',
-						},
-						children: [
-							jsxs('div', {
-								children: [
-									jsxs('div', {
-										style: {
-											display: 'flex',
-											alignItems: 'center',
-											gap: '8px',
-										},
-										children: [
-											jsx(Codicon, {
-												name: 'archive',
-												style: { color: 'var(--ui-accent)' },
-											}),
-											jsx('strong', {
-												style: { fontSize: '14px' },
-												children:
-													'Index Local Xcode .doccarchive Documentation',
-											}),
-										],
-									}),
-									jsx('p', {
-										style: {
-											margin: '4px 0 0',
-											fontSize: '12px',
-											color: 'var(--ui-text-secondary)',
-										},
-										children:
-											'Ingest Swift 6 symbol tables, declarations, and articles directly from custom framework doccarchives or Xcode installation.',
-									}),
-								],
-							}),
-							jsx(CopyButton, {
-								text: doccCommand,
-								children: 'Copy Index Command',
-							}),
-						],
-					}),
-					// Inputs row
-					jsxs('div', {
-						style: {
-							display: 'grid',
-							gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-							gap: '10px',
-						},
-						children: [
-							jsxs('div', {
-								style: {
-									display: 'flex',
-									flexDirection: 'column',
-									gap: '4px',
-								},
-								children: [
-									jsx('label', {
-										htmlFor: 'apple-docs-docc-path',
-										style: { fontSize: '12px', fontWeight: 500 },
-										children: 'DocC Path or Search Directory:',
-									}),
-									jsx(Input, {
-										id: 'apple-docs-docc-path',
-										value: doccPath,
-										placeholder:
-											'/path/to/Target.doccarchive or search directory',
-										onChange: (e) => setDoccPath(e.target?.value || ''),
-									}),
-								],
-							}),
-							jsxs('div', {
-								style: {
-									display: 'flex',
-									flexDirection: 'column',
-									gap: '4px',
-								},
-								children: [
-									jsx('label', {
-										htmlFor: 'apple-docs-docc-framework',
-										style: { fontSize: '12px', fontWeight: 500 },
-										children: 'Framework Filter (Optional):',
-									}),
-									jsx(Input, {
-										id: 'apple-docs-docc-framework',
-										value: doccFramework,
-										placeholder: 'e.g. SwiftUI, MyCustomFramework',
-										onChange: (e) => setDoccFramework(e.target?.value || ''),
-									}),
-								],
-							}),
-						],
-					}),
-					// Dry Run Switch & Command Preview
-					jsxs('div', {
-						style: {
-							display: 'flex',
-							justifyContent: 'space-between',
-							alignItems: 'center',
-							flexWrap: 'wrap',
-							gap: '8px',
-						},
-						children: [
-							jsxs('div', {
-								style: {
-									display: 'flex',
-									alignItems: 'center',
-									gap: '8px',
-								},
-								children: [
-									jsx(Switch, {
-										'aria-label': 'Dry Run Mode',
-										checked: doccDryRun,
-										onCheckedChange: (val) => setDoccDryRun(Boolean(val)),
-									}),
-									jsxs('div', {
-										children: [
-											jsx('span', {
-												style: { fontSize: '12px', fontWeight: 500 },
-												children: 'Dry Run Mode',
-											}),
-											jsx('span', {
-												style: {
-													fontSize: '11px',
-													color: 'var(--ui-text-tertiary)',
-													marginLeft: '6px',
-												},
-												children: '(scan & preview without modifying database)',
-											}),
-										],
-									}),
-								],
-							}),
-							jsx('code', {
-								style: {
-									fontSize: '11px',
-									padding: '4px 8px',
-									borderRadius: '4px',
-									background: 'var(--ui-bg-primary)',
-									border: '1px solid var(--ui-stroke-secondary)',
-									color: 'var(--ui-text-secondary)',
-									wordBreak: 'break-all',
-								},
-								children: doccCommand,
-							}),
-						],
-					}),
-				],
-			}),
-
-			// Quick Sync Cards Grid
-			jsxs('div', {
-				style: {
-					display: 'grid',
-					gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-					gap: '12px',
-				},
-				children: cliCards.map((card) =>
-					jsxs(
-						'div',
-						{
-							style: {
-								display: 'flex',
-								flexDirection: 'column',
-								justifyContent: 'space-between',
-								gap: '10px',
-								padding: '14px',
-								borderRadius: '6px',
-								background: 'var(--ui-bg-secondary)',
-								border: '1px solid var(--ui-stroke-secondary)',
-							},
-							children: [
-								jsxs('div', {
-									children: [
-										jsxs('div', {
-											style: {
-												display: 'flex',
-												alignItems: 'center',
-												gap: '6px',
-												marginBottom: '4px',
-											},
-											children: [
-												jsx(Codicon, {
-													name: card.icon,
-													style: { color: 'var(--ui-accent)' },
-												}),
-												jsx('strong', {
-													style: { fontSize: '13px' },
-													children: card.title,
-												}),
-											],
-										}),
-										jsx('p', {
-											style: {
-												margin: 0,
-												fontSize: '11px',
-												color: 'var(--ui-text-secondary)',
-												lineHeight: '1.4',
-											},
-											children: card.desc,
-										}),
-									],
-								}),
-								jsxs('div', {
-									style: {
-										display: 'flex',
-										justifyContent: 'space-between',
-										alignItems: 'center',
-									},
-									children: [
-										jsx(Badge, {
-											variant: card.badgeVariant,
-											children: card.badgeText,
-										}),
-										jsx(CopyButton, {
-											text: card.command,
-											children: 'Copy Command',
-										}),
-									],
-								}),
-							],
-						},
-						card.id,
-					),
-				),
-			}),
-		],
-	});
-}
-
-// --- Module: desktop/src/components/semantic/SemanticExportSection.js ---
-/**
- * Apple Developer Documentation Studio — Semantic Configuration Export Section
- */
-
-function SemanticExportSection({
-	handleReset,
-	handleSave,
-	isDirty = false,
-	exportFormat: controlledFormat,
-	setExportFormat: controlledSetFormat,
-	envSnippet = '',
-	mcpSnippet = '',
-}) {
-	const [localFormat, setLocalFormat] = useState('env');
-	const exportFormat =
-		controlledFormat !== undefined ? controlledFormat : localFormat;
-	const setExportFormat = controlledSetFormat || setLocalFormat;
-	const currentSnippet = exportFormat === 'env' ? envSnippet : mcpSnippet;
-
-	return jsxs('section', {
-		style: {
-			display: 'flex',
-			flexDirection: 'column',
-			gap: '14px',
-			padding: '16px',
-			borderRadius: '8px',
-			background: 'var(--ui-bg-primary)',
-			border: '1px solid var(--ui-stroke-secondary)',
-		},
-		children: [
-			jsxs('div', {
-				style: {
-					display: 'flex',
-					justifyContent: 'space-between',
-					alignItems: 'center',
-				},
-				children: [
-					jsxs('div', {
-						children: [
-							jsx('h3', {
-								style: { margin: 0, fontSize: '15px', fontWeight: 600 },
-								children: '6. Configuration Export & Actions',
-							}),
-							jsx('p', {
-								style: {
-									margin: '4px 0 0',
-									fontSize: '12px',
-									color: 'var(--ui-text-secondary)',
-								},
-								children:
-									'Persist your settings or export them for .env or MCP client configuration.',
-							}),
-						],
-					}),
-					jsxs('div', {
-						style: { display: 'flex', gap: '8px' },
-						children: [
-							jsx(Button, {
-								variant: 'ghost',
-								onClick: handleReset,
-								children: 'Reset Defaults',
-							}),
-							jsx(Button, {
-								variant: 'default',
-								onClick: handleSave,
-								children: isDirty
-									? 'Save Changes *'
-									: 'Saved to Plugin Storage',
-							}),
-						],
-					}),
-				],
-			}),
-			jsx(SegmentedControl, {
-				value: exportFormat,
-				onChange: setExportFormat,
-				options: [
-					{ id: 'env', label: '.env Format' },
-					{ id: 'mcp', label: 'MCP Config JSON' },
-				],
-			}),
-			jsxs('div', {
-				style: { position: 'relative' },
-				children: [
-					jsx('pre', {
-						style: {
-							margin: 0,
-							padding: '14px',
-							borderRadius: '6px',
-							background: 'var(--ui-bg-secondary)',
-							fontSize: '12px',
-							fontFamily: 'monospace',
-							overflowX: 'auto',
-							whiteSpace: 'pre-wrap',
-							border: '1px solid var(--ui-stroke-secondary)',
-							color: 'var(--ui-text-primary)',
-						},
-						children: currentSnippet,
-					}),
-					jsx('div', {
-						style: { position: 'absolute', top: '10px', right: '10px' },
-						children: jsx(CopyButton, {
-							text: currentSnippet,
-							children: 'Copy Snippet',
-						}),
-					}),
-				],
-			}),
-		],
-	});
-}
-
-// --- Module: desktop/src/components/SemanticConfigView.js ---
-/**
- * Apple Developer Documentation Studio — Semantic Search Configuration View
+ * Apple Developer Documentation — 100% Pure Hermes Settings View
  *
- * Orchestrator component adhering to strict Separation of Concerns (SoC).
- * State management, host bridging, and subcomponent composition.
+ * Sleek 1-screen borderless control panel for Hermes Desktop:
+ *  - Live iOS 27.4 SQLite FTS5 + Idiom RRF index health grid
+ *  - Reactive Right Dock & DocC Reader preferences (ctx.storage)
+ *  - Interactive 49-Framework coverage explorer that jumps straight to the Dock
  */
 
-function SemanticConfigView({ ctx, stats = null, apiLive = false }) {
-	const [config, setConfig] = useState(() => loadSemanticConfig(ctx));
-	const [isDirty, setIsDirty] = useState(false);
-
-	useEffect(
-		() =>
-			subscribeSemanticConfig((nextConfig) => {
-				setConfig(nextConfig);
-				setIsDirty(false);
+function StatTile({ value, label }) {
+	return jsxs('div', {
+		className:
+			'rounded-xl bg-(--ui-bg-input)/35 px-3.5 py-3 flex flex-col gap-0.5',
+		children: [
+			jsx('span', {
+				className:
+					'text-base font-semibold font-mono text-(--ui-text-primary) tracking-tight',
+				children: value,
 			}),
-		[],
-	);
+			jsx('span', {
+				className:
+					'text-[10px] font-medium uppercase tracking-wider text-(--ui-text-tertiary)',
+				children: label,
+			}),
+		],
+	});
+}
+
+function AppleDocsSettingsView({ ctx }) {
+	const [prefs, setPrefs] = useState(() => loadDockPrefs(ctx));
+	const [recents, setRecents] = useState(() => loadRecentSymbols(ctx));
+	const [fwFilter, setFwFilter] = useState('');
+
+	useEffect(() => subscribeDockPrefs(setPrefs), []);
+	useEffect(() => subscribeRecentSymbols(setRecents), []);
 
 	const statusQuery = useQuery({
 		queryKey: [PLUGIN_ID, 'status'],
@@ -3356,103 +1988,354 @@ function SemanticConfigView({ ctx, stats = null, apiLive = false }) {
 		staleTime: 30_000,
 	});
 
-	const activeStats = stats || statusQuery.data?.stats || null;
-	const isOnline = Boolean(
-		stats !== null ? apiLive : statusQuery.data?.apiLive,
-	);
+	const activeStats = statusQuery.data?.stats || FALLBACK_STATS;
+	const apiLive = Boolean(statusQuery.data?.apiLive);
+	const symbolCount = activeStats.symbolCount || FALLBACK_STATS.symbolCount;
+	const frameworkCount =
+		activeStats.frameworkCount || FALLBACK_STATS.frameworkCount;
+	const latencyLabel =
+		typeof activeStats.latencyMs === 'number' && activeStats.latencyMs > 0
+			? `${activeStats.latencyMs} ms`
+			: '<5 ms';
 
-	const updateField = (field, value) => {
-		setConfig((prev) => ({ ...prev, [field]: value }));
-		setIsDirty(true);
-	};
+	const frameworks = useMemo(() => {
+		const raw = Array.isArray(activeStats.frameworks)
+			? activeStats.frameworks
+			: FALLBACK_STATS.frameworks;
+		const needle = fwFilter.trim().toLowerCase();
+		if (!needle) return raw;
+		return raw.filter((f) =>
+			String(f.name || '')
+				.toLowerCase()
+				.includes(needle),
+		);
+	}, [activeStats.frameworks, fwFilter]);
 
-	const handleSave = () => {
+	const updatePref = (field, value) => {
 		safeHaptic('tap');
-		const ok = saveSemanticConfig(ctx, config);
-		if (ok) {
-			setIsDirty(false);
-			safeNotify(
-				'Semantic search settings saved to plugin storage.',
-				'success',
-			);
-		} else {
-			safeNotify('Settings applied in memory (storage unavailable).', 'info');
-		}
+		const next = { ...prefs, [field]: value };
+		setPrefs(next);
+		saveDockPrefs(ctx, next);
 	};
 
 	const handleReset = () => {
 		safeHaptic('tap');
-		const defaults = resetSemanticConfig(ctx);
-		setConfig(defaults);
-		setIsDirty(false);
-		safeNotify('Reset semantic settings to default values.', 'info');
+		const clean = resetDockPrefs(ctx);
+		setPrefs(clean);
+		safeNotify('Reset Apple Docs preferences to defaults', 'info');
 	};
 
-	const envSnippet = useMemo(() => generateEnvSnippet(config), [config]);
-	const mcpSnippet = useMemo(() => generateMcpConfigSnippet(config), [config]);
+	const handleClearRecents = () => {
+		safeHaptic('tap');
+		clearRecentSymbols(ctx);
+		setRecents([]);
+		safeNotify('Cleared recent Apple Docs history', 'info');
+	};
 
-	const vectorCount = activeStats?.semanticItemCount ?? 0;
-	const isHybridReady = vectorCount >= (config.minSemanticItems || 100);
+	const handleJumpFramework = (fwName) => {
+		safeHaptic('tap');
+		requestDockFrameworkSearch(fwName, '');
+		safeOpenPane('inspector-pane');
+	};
 
 	return jsxs('div', {
-		style: {
-			display: 'flex',
-			flexDirection: 'column',
-			gap: '20px',
-			padding: '20px',
-			paddingBottom: '60px',
-			maxWidth: '1000px',
-			margin: '0 auto',
-			color: 'var(--ui-text-primary)',
-		},
+		className:
+			'max-w-[760px] mx-auto px-6 py-6 pb-14 flex flex-col gap-6 text-(--ui-text-primary)',
 		children: [
-			// Status Summary Banner
-			jsx(SemanticStatusBanner, {
-				config,
-				vectorCount,
-				isHybridReady,
-				isOnline,
+			// Identity Header
+			jsxs('div', {
+				className: 'flex items-start justify-between gap-4 flex-wrap',
+				children: [
+					jsxs('div', {
+						className: 'flex items-center gap-3 min-w-0',
+						children: [
+							jsx(AppleDocsBrandMark, { size: 32 }),
+							jsxs('div', {
+								className: 'flex flex-col gap-0.5 min-w-0',
+								children: [
+									jsxs('div', {
+										className: 'flex items-center gap-2 flex-wrap',
+										children: [
+											jsx('h1', {
+												className: 'text-base font-semibold tracking-tight m-0',
+												children: 'Apple Developer Documentation',
+											}),
+											jsx('span', {
+												className:
+													'text-[10px] font-mono px-2 py-0.5 rounded-full bg-(--ui-bg-input)/55 text-(--ui-text-tertiary)',
+												children: `v${activeStats.version || '1.1.0'}`,
+											}),
+										],
+									}),
+									jsxs('div', {
+										className:
+											'flex items-center gap-1.5 text-xs text-(--ui-text-secondary)',
+										children: [
+											jsx(StatusDot, {
+												tone: apiLive ? 'good' : 'muted',
+											}),
+											jsx('span', {
+												children: apiLive
+													? 'Pure-Python SQLite FTS5 + Idiom RRF active'
+													: 'Offline iOS 27.4 corpus ready',
+											}),
+										],
+									}),
+								],
+							}),
+						],
+					}),
+					jsx(Button, {
+						size: 'sm',
+						variant: 'secondary',
+						onClick: () => {
+							safeHaptic('tap');
+							safeOpenPane('inspector-pane');
+						},
+						children: 'Open Apple Docs Dock',
+					}),
+				],
 			}),
 
-			// Section 1: Embedding Provider Selection
-			jsx(SemanticProviderSection, {
-				ctx,
-				config,
-				updateField,
+			// 4-Tile Borderless Index Stats Grid
+			jsxs('div', {
+				className: 'grid grid-cols-2 sm:grid-cols-4 gap-2.5',
+				children: [
+					jsx(StatTile, {
+						value: symbolCount.toLocaleString(),
+						label: 'iOS 27.4 Symbols',
+					}),
+					jsx(StatTile, {
+						value: String(frameworkCount),
+						label: 'Frameworks',
+					}),
+					jsx(StatTile, {
+						value: '23,602',
+						label: 'DocC Abstracts',
+					}),
+					jsx(StatTile, {
+						value: latencyLabel,
+						label: 'FTS5 + Idiom RRF',
+					}),
+				],
 			}),
 
-			// Section 2: Vector Dimensions (Matryoshka MRL)
-			jsx(SemanticDimensionsSection, {
-				config,
-				updateField,
+			// Dock & Reader Preferences
+			jsxs('div', {
+				className: 'flex flex-col gap-2',
+				children: [
+					jsxs('div', {
+						className: 'flex items-center justify-between px-1',
+						children: [
+							jsx('span', {
+								className:
+									'text-[10.5px] font-medium uppercase tracking-wider text-(--ui-text-tertiary)',
+								children: 'Dock & Reader Preferences',
+							}),
+							jsx('button', {
+								type: 'button',
+								onClick: handleReset,
+								className:
+									'text-[11px] text-(--ui-text-tertiary) hover:text-(--ui-text-primary) transition-colors cursor-pointer bg-transparent border-0 p-0',
+								children: 'Reset defaults',
+							}),
+						],
+					}),
+					jsxs('div', {
+						className:
+							'rounded-2xl bg-(--ui-bg-input)/25 px-4 py-3.5 flex flex-col gap-4',
+						children: [
+							// Default Platform Filter
+							jsxs('div', {
+								className: 'flex flex-col gap-1.5',
+								children: [
+									jsx('div', {
+										className: 'text-xs font-medium text-(--ui-text-primary)',
+										children: 'Default Platform Scope',
+									}),
+									jsxs('div', {
+										className: 'flex items-center gap-1.5 flex-wrap',
+										children: PLATFORM_FILTER_OPTIONS.map((opt) => {
+											const active = prefs.defaultPlatform === opt.id;
+											return jsx(
+												'button',
+												{
+													type: 'button',
+													onClick: () => updatePref('defaultPlatform', opt.id),
+													className: active
+														? 'rounded-full px-3 py-1 text-xs font-medium bg-(--ui-accent)/15 text-(--ui-accent) transition-colors cursor-pointer border-0'
+														: 'rounded-full px-3 py-1 text-xs bg-(--ui-bg-input)/50 text-(--ui-text-secondary) hover:text-(--ui-text-primary) hover:bg-(--ui-control-hover-background)/60 transition-colors cursor-pointer border-0',
+													children: opt.label,
+												},
+												opt.id || 'all',
+											);
+										}),
+									}),
+								],
+							}),
+
+							// Live Apple DocC CDN Enrichment
+							jsxs('div', {
+								className: 'flex items-center justify-between gap-4',
+								children: [
+									jsxs('div', {
+										className: 'flex flex-col gap-0.5 min-w-0',
+										children: [
+											jsx('span', {
+												className:
+													'text-xs font-medium text-(--ui-text-primary)',
+												children: 'Live Apple DocC Enrichment',
+											}),
+											jsx('span', {
+												className: 'text-[11px] text-(--ui-text-tertiary)',
+												children:
+													'Fetch full Swift 6 declarations and related topics from developer.apple.com when inspecting a symbol.',
+											}),
+										],
+									}),
+									jsx(Switch, {
+										checked: Boolean(prefs.liveEnrichment),
+										onCheckedChange: (checked) =>
+											updatePref('liveEnrichment', Boolean(checked)),
+									}),
+								],
+							}),
+
+							// Max Results + Recent History
+							jsxs('div', {
+								className: 'flex items-center justify-between gap-4 flex-wrap',
+								children: [
+									jsxs('div', {
+										className: 'flex flex-col gap-0.5',
+										children: [
+											jsx('span', {
+												className:
+													'text-xs font-medium text-(--ui-text-primary)',
+												children: 'Results Per Search',
+											}),
+											jsx('span', {
+												className: 'text-[11px] text-(--ui-text-tertiary)',
+												children: 'Maximum rows shown in the right dock list.',
+											}),
+										],
+									}),
+									jsx(SegmentedControl, {
+										value: String(prefs.maxResults || 20),
+										onChange: (val) => updatePref('maxResults', Number(val)),
+										options: RESULT_LIMIT_OPTIONS,
+									}),
+								],
+							}),
+
+							// Recent Lookups + Compiler Hook CLI
+							jsxs('div', {
+								className: 'flex items-center justify-between gap-4 flex-wrap',
+								children: [
+									jsxs('div', {
+										className: 'flex flex-col gap-0.5',
+										children: [
+											jsx('span', {
+												className:
+													'text-xs font-medium text-(--ui-text-primary)',
+												children: 'Recent Symbol History',
+											}),
+											jsx('span', {
+												className: 'text-[11px] text-(--ui-text-tertiary)',
+												children: `${recents.length} recent symbol${recents.length === 1 ? '' : 's'} saved in this profile.`,
+											}),
+										],
+									}),
+									jsx(Button, {
+										size: 'xs',
+										variant: 'ghost',
+										disabled: recents.length === 0,
+										onClick: handleClearRecents,
+										children: 'Clear Recent',
+									}),
+								],
+							}),
+
+							jsxs('div', {
+								className: 'flex items-center justify-between gap-3 flex-wrap',
+								children: [
+									jsxs('div', {
+										className: 'flex flex-col gap-0.5 min-w-0',
+										children: [
+											jsx('span', {
+												className:
+													'text-xs font-medium text-(--ui-text-primary)',
+												children: 'Automatic Xcode Build Hook',
+											}),
+											jsx('span', {
+												className: 'text-[11px] text-(--ui-text-tertiary)',
+												children:
+													'Grounds failed swift build / xcodebuild terminal runs automatically via compiler_grounding.',
+											}),
+										],
+									}),
+									jsx(CopyButton, {
+										text: 'hermes plugins config apple-doc-plugin',
+									}),
+								],
+							}),
+						],
+					}),
+				],
 			}),
 
-			// Section 3: Ranking & Hybrid Fusion (RRF) Dial
-			jsx(SemanticTuningSection, {
-				config,
-				updateField,
-			}),
-
-			// Section 4: Live Semantic Search Sandbox (colocated transient query state)
-			jsx(SemanticSandboxSection, {
-				ctx,
-				config,
-			}),
-
-			// Section 5: Documentation Indexing & Corpus Sources (colocated DocC input state)
-			jsx(SemanticIndexingSection, {
-				activeStats,
-				vectorCount,
-				isHybridReady,
-			}),
-
-			// Section 6: Configuration Export & Actions
-			jsx(SemanticExportSection, {
-				handleReset,
-				handleSave,
-				isDirty,
-				envSnippet,
-				mcpSnippet,
+			// 49-Framework Coverage Explorer
+			jsxs('div', {
+				className: 'flex flex-col gap-2.5',
+				children: [
+					jsxs('div', {
+						className: 'flex items-center justify-between gap-3 flex-wrap px-1',
+						children: [
+							jsx('span', {
+								className:
+									'text-[10.5px] font-medium uppercase tracking-wider text-(--ui-text-tertiary)',
+								children: `Indexed Frameworks (${frameworks.length}) — Click to Browse in Dock`,
+							}),
+							jsx('div', {
+								className: 'w-48',
+								children: jsx(SearchField, {
+									value: fwFilter,
+									onChange: (e) =>
+										setFwFilter(
+											typeof e === 'string' ? e : (e?.target?.value ?? ''),
+										),
+									placeholder: 'Filter frameworks…',
+								}),
+							}),
+						],
+					}),
+					jsxs('div', {
+						className: 'grid grid-cols-2 sm:grid-cols-3 gap-1.5',
+						children: frameworks.map((fw) =>
+							jsxs(
+								'button',
+								{
+									type: 'button',
+									onClick: () => handleJumpFramework(fw.name),
+									className:
+										'group rounded-xl bg-(--ui-bg-input)/25 hover:bg-(--ui-control-hover-background)/65 px-3 py-2 flex items-center justify-between gap-2 text-left transition-colors cursor-pointer border-0',
+									children: [
+										jsx('span', {
+											className:
+												'text-xs font-medium text-(--ui-text-primary) group-hover:text-(--ui-accent) transition-colors truncate',
+											children: fw.name,
+										}),
+										jsx('span', {
+											className:
+												'text-[10.5px] font-mono text-(--ui-text-tertiary) shrink-0',
+											children: Number(fw.symbolCount || 0).toLocaleString(),
+										}),
+									],
+								},
+								fw.name,
+							),
+						),
+					}),
+				],
 			}),
 		],
 	});
@@ -3506,285 +2389,202 @@ function AppleDocsStatusChip({ ctx }) {
 }
 
 // --- Module: desktop/src/views/panes/AppleDocsCompilerPane.js ---
-function CompactCompilerLab({
-	ctx,
-	rows = 4,
-	mode = 'compact',
-	onInspectFinding = null,
-}) {
-	const t = usePluginI18n(PLUGIN_ID);
-	const [compilerLog, setCompilerLog] = useState(COMPILER_PRESETS[0].log);
-	const [latestResult, setLatestResult] = useState(null);
-	const [reqTracker] = useState(() => ({ seq: 0 }));
+/**
+ * Apple Developer Documentation — Paste-First Auto-Diagnosing Xcode Error View
+ *
+ * Starts clean and empty; auto-diagnoses Swift / Xcode compiler output within
+ * ~150ms of pasting or typing with zero manual submit button.
+ */
 
-	const diagnoseMutation = useMutation({
-		mutationFn: async ({ textToAnalyze, seq }) => {
-			const res = await runPluginDiagnose(ctx, textToAnalyze);
-			if (seq === reqTracker.seq && res?.result) {
-				setLatestResult(res.result);
-			}
-			return res;
-		},
+const SAMPLE_PILLS = [
+	{ label: 'SwiftUI', index: 0 },
+	{ label: 'Combine', index: 1 },
+	{ label: 'Sheets', index: 2 },
+];
+
+function CompactCompilerLab({ ctx, rows = 4, onInspectFinding = null }) {
+	const t = usePluginI18n(PLUGIN_ID);
+	const [compilerLog, setCompilerLog] = useState('');
+	const debouncedLog = useDebouncedValue(compilerLog, 150, ctx);
+	const trimmedLog = debouncedLog.trim();
+	const hasInput = Boolean(compilerLog.trim());
+
+	const diagnoseQuery = useQuery({
+		queryKey: [PLUGIN_ID, 'diagnose', trimmedLog],
+		queryFn: ({ signal } = {}) =>
+			runPluginDiagnose(ctx, trimmedLog, { signal }),
+		enabled: Boolean(trimmedLog),
+		staleTime: 30_000,
 	});
 
-	const diagResult = useMemo(
-		() =>
-			latestResult ||
-			diagnoseMutation.data?.result ||
-			localDiagnoseFallback(COMPILER_PRESETS[0].log),
-		[latestResult, diagnoseMutation.data],
-	);
-	const diagnosing = diagnoseMutation.isPending;
-
-	const runCompilerDiagnosis = (text) => {
-		if (diagnosing) return;
-		const body = typeof text === 'string' && text ? text : compilerLog;
-		const seq = ++reqTracker.seq;
-		diagnoseMutation.mutate({ textToAnalyze: body, seq });
-	};
+	const diagResult = useMemo(() => {
+		if (!trimmedLog) return null;
+		if (diagnoseQuery.data?.result) return diagnoseQuery.data.result;
+		return localDiagnoseFallback(trimmedLog);
+	}, [trimmedLog, diagnoseQuery.data]);
 
 	const findings =
 		diagResult && Array.isArray(diagResult.findings) ? diagResult.findings : [];
 
-	if (mode === 'studio') {
-		return jsxs('div', {
-			className: 'flex flex-col gap-4',
-			children: [
-				jsxs('div', {
-					className: 'flex items-center justify-between gap-3 flex-wrap',
-					children: [
-						jsxs('div', {
-							children: [
-								jsx('h2', {
-									className: 'text-sm font-semibold text-(--ui-text-primary)',
-									children:
-										'Automatic Swift & Xcode Compiler Grounding Hook (`transform_terminal_output`)',
-								}),
-								jsx('p', {
-									className: 'text-xs text-(--ui-text-tertiary)',
-									children:
-										'Whenever Hermes runs a failing `swift build`, `swift test`, `swiftc`, or `xcodebuild` command, our lifecycle hook extracts deprecated/missing APIs and injects verified DocC replacements in <4ms.',
-								}),
-							],
-						}),
-						jsxs('div', {
-							className: 'flex items-center gap-1.5 flex-wrap',
-							children: COMPILER_PRESETS.map((preset) =>
-								jsx(
-									Button,
-									{
-										size: 'sm',
-										variant: 'ghost',
-										disabled: diagnosing,
-										onClick: () => {
-											setCompilerLog(preset.log);
-											runCompilerDiagnosis(preset.log);
-										},
-										children: preset.label,
-									},
-									preset.id,
-								),
-							),
-						}),
-					],
-				}),
-				jsxs('div', {
-					className: 'flex flex-col gap-2',
-					children: [
-						jsx(Textarea, {
-							rows,
-							value: compilerLog,
-							onChange: (e) => setCompilerLog(e.target.value),
-							className: 'font-mono text-xs',
-							placeholder: t('compilerPlaceholder'),
-						}),
-						jsxs('div', {
-							className: 'flex items-center justify-between',
-							children: [
-								jsx('span', {
-									className: 'text-[11px] text-(--ui-text-tertiary) font-mono',
-									children: `Analyzed in ${diagResult.latencyMs ?? 1.8} ms · ${findings.length} DocC replacement(s) grounded`,
-								}),
-								jsx(Button, {
-									size: 'sm',
-									variant: 'secondary',
-									disabled: diagnosing,
-									onClick: () => runCompilerDiagnosis(compilerLog),
-									children: diagnosing
-										? 'Analyzing…'
-										: 'Ground Compiler Output',
-								}),
-							],
-						}),
-					],
-				}),
-				jsxs('div', {
-					className: 'flex flex-col gap-3',
-					children: findings.length
-						? findings.map((f, idx) => {
-								const replacementText = f.replacement || f.suggestion || '';
-								const reasonText = f.reason || f.issue || '';
-								return jsxs(
-									'div',
-									{
-										className:
-											'rounded-xl border border-(--ui-stroke-secondary) bg-(--ui-bg-input)/30 p-4 flex flex-col gap-2',
-										children: [
-											jsxs('div', {
+	return jsxs('div', {
+		className: 'flex-1 min-h-0 flex flex-col gap-2.5',
+		children: [
+			jsxs('div', {
+				className: 'flex items-center justify-between px-1 shrink-0',
+				children: [
+					jsx('span', {
+						className:
+							'text-[10px] font-medium uppercase tracking-wider text-(--ui-text-tertiary)',
+						children: hasInput
+							? !trimmedLog || diagnoseQuery.isFetching
+								? t('diagnosing')
+								: `${findings.length} migration${findings.length === 1 ? '' : 's'} · ${diagResult?.latencyMs ?? 1.4} ms`
+							: 'Paste Build Output',
+					}),
+					hasInput
+						? jsx('button', {
+								type: 'button',
+								onClick: () => {
+									safeHaptic('tap');
+									setCompilerLog('');
+								},
+								className:
+									'text-[10px] text-(--ui-text-tertiary) hover:text-(--ui-text-primary) transition-colors cursor-pointer bg-transparent border-0 p-0',
+								children: 'Clear',
+							})
+						: jsxs('span', {
+								className:
+									'inline-flex items-center gap-1 text-[10px] text-(--ui-text-tertiary)',
+								children: ['Paste ', jsx(Kbd, { children: '⌘V' })],
+							}),
+				],
+			}),
+
+			jsx(Textarea, {
+				value: compilerLog,
+				onChange: (e) =>
+					setCompilerLog(typeof e === 'string' ? e : (e?.target?.value ?? '')),
+				rows,
+				className:
+					'font-mono text-[11px] shrink-0 bg-(--ui-bg-input)/40 border-0 focus-visible:ring-1',
+				placeholder: t('compilerPlaceholder'),
+			}),
+
+			!hasInput
+				? jsxs('div', {
+						className: 'flex flex-col gap-2 pt-1 px-1',
+						children: [
+							jsxs('div', {
+								className: 'flex items-center gap-1.5 flex-wrap',
+								children: [
+									jsx('span', {
+										className: 'text-[10px] text-(--ui-text-tertiary) mr-0.5',
+										children: 'Try sample:',
+									}),
+									...SAMPLE_PILLS.map((pill) => {
+										const preset = COMPILER_PRESETS[pill.index];
+										if (!preset) return null;
+										return jsx(
+											'button',
+											{
+												type: 'button',
+												onClick: () => {
+													safeHaptic('tap');
+													setCompilerLog(preset.log);
+												},
 												className:
-													'flex items-center justify-between gap-2 flex-wrap',
+													'rounded-full px-2.5 py-0.5 text-[10.5px] bg-(--ui-bg-input)/45 text-(--ui-text-secondary) hover:text-(--ui-text-primary) hover:bg-(--ui-control-hover-background)/70 transition-colors cursor-pointer border-0',
+												children: pill.label,
+											},
+											pill.label,
+										);
+									}),
+								],
+							}),
+							jsx('p', {
+								className:
+									'text-[11px] leading-relaxed text-(--ui-text-tertiary)',
+								children:
+									'Hermes also runs this hook automatically in the background whenever swift build or xcodebuild fails in chat.',
+							}),
+						],
+					})
+				: jsx(ScrollArea, {
+						className: 'flex-1 min-h-0',
+						children: jsxs('div', {
+							className: 'flex flex-col gap-2 pr-1 pb-3',
+							children: findings.length
+								? findings.map((f, idx) => {
+										const replacementText = f.replacement || f.suggestion || '';
+										const reasonText = f.reason || f.issue || '';
+										const cleanInsertToken =
+											extractBareSymbolName(replacementText);
+										const refToken = cleanInsertToken
+											? formatAppleRef(f.framework, cleanInsertToken)
+											: '';
+										return jsxs(
+											'div',
+											{
+												className:
+													'rounded-xl bg-(--ui-bg-input)/35 px-3 py-2.5 flex flex-col gap-1.5',
 												children: [
 													jsxs('div', {
-														className: 'flex items-center gap-2',
+														className:
+															'flex items-center justify-between gap-2 flex-wrap',
 														children: [
+															jsxs('div', {
+																className:
+																	'flex items-center gap-1.5 min-w-0 flex-wrap',
+																children: [
+																	jsx('span', {
+																		className:
+																			'font-mono text-[11px] line-through text-(--ui-text-tertiary)',
+																		children: f.symbol,
+																	}),
+																	replacementText
+																		? jsx('span', {
+																				className:
+																					'font-mono text-[11px] font-semibold text-(--ui-accent)',
+																				children: `→ ${replacementText}`,
+																			})
+																		: null,
+																],
+															}),
 															jsx('span', {
 																className:
-																	'font-mono text-xs line-through text-(--ui-text-tertiary)',
-																children: f.symbol,
-															}),
-															jsx('span', {
-																className: 'text-xs text-(--ui-text-tertiary)',
-																children: '→',
-															}),
-															jsx('span', {
-																className:
-																	'font-mono text-xs font-semibold text-(--ui-accent)',
-																children: replacementText,
-															}),
-															jsx(Badge, {
-																variant: 'muted',
+																	'text-[10px] text-(--ui-text-tertiary) shrink-0',
 																children: f.framework,
 															}),
 														],
 													}),
-													typeof onInspectFinding === 'function'
-														? jsx(Button, {
-																size: 'sm',
-																variant: 'ghost',
-																onClick: () =>
-																	onInspectFinding({
-																		query:
-																			extractBareSymbolName(replacementText),
-																		framework: f.framework,
-																	}),
-																children: `Inspect ${f.docPath || replacementText}`,
+													reasonText
+														? jsx('p', {
+																className:
+																	'text-[11px] leading-snug text-(--ui-text-secondary) break-words whitespace-normal',
+																children: reasonText,
 															})
 														: null,
-												],
-											}),
-											reasonText
-												? jsx('p', {
-														className: 'text-xs text-(--ui-text-secondary)',
-														children: reasonText,
-													})
-												: null,
-											f.fixSnippet
-												? jsx('pre', {
+													f.fixSnippet
+														? jsxs('div', {
+																className: 'flex flex-col gap-1 pt-0.5',
+																children: [
+																	jsx('pre', {
+																		className:
+																			'rounded-lg bg-(--ui-bg-input)/55 p-2 text-[10px] font-mono text-(--ui-text-primary) whitespace-pre-wrap break-words overflow-x-auto',
+																		children: f.fixSnippet,
+																	}),
+																],
+															})
+														: null,
+													jsxs('div', {
 														className:
-															'rounded-lg border border-(--ui-stroke-secondary) bg-(--ui-bg-input)/50 p-2.5 text-[11px] font-mono text-(--ui-text-primary) overflow-x-auto',
-														children: f.fixSnippet,
-													})
-												: null,
-										],
-									},
-									f.symbol || `finding-${idx}`,
-								);
-							})
-						: jsx('p', {
-								className: 'text-xs text-(--ui-text-tertiary)',
-								children: t('noDeprecated'),
-							}),
-				}),
-			],
-		});
-	}
-
-	return jsxs('div', {
-		className: 'flex-1 min-h-0 flex flex-col gap-2',
-		children: [
-			jsxs('div', {
-				className: 'flex items-center gap-1 flex-wrap shrink-0',
-				children: COMPILER_PRESETS.map((preset) =>
-					jsx(
-						Button,
-						{
-							size: 'xs',
-							variant: 'outline',
-							disabled: diagnosing,
-							onClick: () => {
-								setCompilerLog(preset.log);
-								runCompilerDiagnosis(preset.log);
-							},
-							className: 'font-mono text-[10px] max-w-[150px] truncate',
-							children: preset.label,
-						},
-						preset.label,
-					),
-				),
-			}),
-			jsx(Textarea, {
-				value: compilerLog,
-				onChange: (e) => setCompilerLog(e.target.value),
-				rows,
-				className: 'font-mono text-[10px] shrink-0',
-				placeholder: t('compilerPlaceholder'),
-			}),
-			jsx(Button, {
-				size: 'xs',
-				variant: 'secondary',
-				disabled: diagnosing,
-				onClick: () => runCompilerDiagnosis(compilerLog),
-				children: diagnosing ? t('diagnosing') : t('diagnoseBtn'),
-			}),
-			jsx(ScrollArea, {
-				className: 'flex-1 min-h-0',
-				children: jsxs('div', {
-					className: 'flex flex-col gap-1.5 pr-1',
-					children: findings.length
-						? findings.map((f, idx) => {
-								const replacementText = f.replacement || f.suggestion || '';
-								const reasonText = f.reason || f.issue || '';
-								const cleanInsertToken = extractBareSymbolName(replacementText);
-								return jsxs(
-									'div',
-									{
-										className:
-											'rounded-lg border border-(--ui-stroke-secondary) p-2 flex flex-col gap-1 bg-(--ui-bg-secondary)/30',
-										children: [
-											jsxs('div', {
-												className: 'flex items-center justify-between gap-1.5',
-												children: [
-													jsx('span', {
-														className:
-															'font-mono text-[10px] font-semibold text-(--ui-accent) truncate',
-														children: f.symbol,
-													}),
-													jsx(Badge, {
-														variant: 'muted',
-														className: 'text-[9px] shrink-0',
-														children: f.framework,
-													}),
-												],
-											}),
-											reasonText
-												? jsx('p', {
-														className:
-															'text-[10px] text-(--ui-text-tertiary) break-words whitespace-normal',
-														children: reasonText,
-													})
-												: null,
-											replacementText
-												? jsxs('div', {
-														className:
-															'flex items-center justify-between gap-1 pt-1 border-t border-(--ui-stroke-secondary)/40',
+															'flex items-center justify-between gap-1 pt-0.5',
 														children: [
-															jsx('span', {
-																className:
-																	'text-[10px] font-mono text-(--ui-text-primary) truncate',
-																children: `→ ${replacementText}`,
-															}),
+															f.fixSnippet
+																? jsx(CopyButton, { text: f.fixSnippet })
+																: jsx('span', {}),
 															jsxs('div', {
-																className: 'flex items-center gap-1 shrink-0',
+																className: 'flex items-center gap-1',
 																children: [
 																	typeof onInspectFinding === 'function' &&
 																	cleanInsertToken
@@ -3799,63 +2599,82 @@ function CompactCompilerLab({
 																				children: 'Docs →',
 																			})
 																		: null,
-																	cleanInsertToken
+																	refToken
 																		? jsx(Button, {
 																				size: 'xs',
 																				variant: 'ghost',
 																				onClick: () =>
 																					insertIntoChatComposer(
 																						ctx,
-																						formatAppleRef(
-																							f.framework,
-																							cleanInsertToken,
-																						),
+																						refToken,
 																						false,
 																					),
-																				children: 'Insert @apple:',
+																				children: '@apple:',
 																			})
 																		: null,
 																],
 															}),
 														],
-													})
-												: null,
-											f.fixSnippet
-												? jsx('pre', {
-														className:
-															'rounded bg-(--ui-bg-input)/50 p-1.5 text-[9px] font-mono text-(--ui-text-secondary) whitespace-pre-wrap break-words overflow-x-auto',
-														children: f.fixSnippet,
-													})
-												: null,
-										],
-									},
-									`finding-${idx}`,
-								);
-							})
-						: jsx('p', {
-								className: 'text-[10px] text-(--ui-text-tertiary) p-2',
-								children: t('noDeprecated'),
-							}),
-				}),
-			}),
+													}),
+												],
+											},
+											f.symbol || `finding-${idx}`,
+										);
+									})
+								: trimmedLog
+									? jsx('p', {
+											className:
+												'text-[11px] text-(--ui-text-tertiary) px-1 py-2',
+											children: t('noDeprecated'),
+										})
+									: null,
+						}),
+					}),
 		],
 	});
 }
 
 // --- Module: desktop/src/views/panes/AppleDocsSidePane.js ---
+const PINNED_SET = new Set(QUICK_PILL_FRAMEWORKS.filter(Boolean));
+const MORE_FRAMEWORKS = FALLBACK_STATS.frameworks
+	.map((f) => f.name)
+	.filter((name) => !PINNED_SET.has(name))
+	.sort((a, b) => a.localeCompare(b));
+
 function AppleDocsSidePane({ ctx }) {
 	const [activeTab, setActiveTab] = useState(() => getSidePaneTab());
 	const [q, setQ] = useState('');
 	const [framework, setFramework] = useState('');
-	const [searchMode, setSearchMode] = useState('semantic');
 	const [selectedSymbol, setSelectedSymbol] = useState(null);
+	const [dockPrefs, setDockPrefs] = useState(() => loadDockPrefs(ctx));
+	const [recentSymbols, setRecentSymbols] = useState(() =>
+		loadRecentSymbols(ctx),
+	);
 
 	useEffect(() => subscribeSidePaneTab(setActiveTab), []);
+	useEffect(() => subscribeDockPrefs(setDockPrefs), []);
+	useEffect(() => subscribeRecentSymbols(setRecentSymbols), []);
+	useEffect(
+		() =>
+			subscribeDockSearchIntent(({ framework: nextFw, query: nextQ }) => {
+				setSelectedSymbol(null);
+				setFramework(nextFw || '');
+				setQ(nextQ || '');
+				setActiveTab('docs');
+			}),
+		[],
+	);
 
 	const handleTabChange = (nextTab) => {
 		const normalized = nextTab === 'errors' ? 'errors' : 'docs';
 		setActiveTab(normalized);
 		setSidePaneTab(normalized);
+	};
+
+	const openSymbolDetail = (sym) => {
+		if (!sym) return;
+		recordRecentSymbol(ctx, sym);
+		setSelectedSymbol(sym);
 	};
 
 	const handleInspectFinding = ({ query, framework: fw } = {}) => {
@@ -3865,35 +2684,66 @@ function AppleDocsSidePane({ ctx }) {
 		handleTabChange('docs');
 	};
 
-	const debouncedQ = useDebouncedValue(q, 180, ctx);
+	const handleSelectTopic = (topic) => {
+		if (!topic) return;
+		if (topic.path && isSafeAppleDocPath(topic.path)) {
+			openSymbolDetail({
+				id: topic.path,
+				title: topic.title,
+				framework: topic.framework || selectedSymbol?.framework || 'SwiftUI',
+				kind: 'symbol',
+				path: topic.path,
+				abstract: topic.abstract || '',
+			});
+			return;
+		}
+		setSelectedSymbol(null);
+		setQ(topic.title || '');
+	};
+
+	const debouncedQ = useDebouncedValue(q, 160, ctx);
 	const targetQ = debouncedQ.trim();
 	const hasQuery = Boolean(targetQ || framework);
+	const resultLimit = dockPrefs.maxResults || 20;
+	const activePlatform = dockPrefs.defaultPlatform || '';
+	const isMoreFramework = Boolean(framework && !PINNED_SET.has(framework));
 
 	const searchQuery = useQuery({
-		queryKey: [PLUGIN_ID, 'search', targetQ, framework, searchMode, 15],
+		queryKey: [
+			PLUGIN_ID,
+			'search',
+			targetQ,
+			framework,
+			activePlatform,
+			resultLimit,
+		],
 		queryFn: ({ signal } = {}) =>
 			fetchPluginSearch(ctx, {
 				q: targetQ,
 				framework,
-				mode: searchMode,
-				limit: 15,
+				platform: activePlatform,
+				mode: 'semantic',
+				limit: resultLimit,
 				signal,
 			}),
 		enabled: hasQuery,
 		staleTime: 15_000,
 		placeholderData: (prev) => prev,
 	});
+
 	const docQuery = useQuery({
 		queryKey: [
 			PLUGIN_ID,
 			'doc',
 			selectedSymbol?.path || '',
 			selectedSymbol?.framework || '',
+			dockPrefs.liveEnrichment,
 		],
 		queryFn: ({ signal } = {}) =>
 			fetchPluginDoc(ctx, {
 				path: selectedSymbol?.path,
 				framework: selectedSymbol?.framework,
+				live: dockPrefs.liveEnrichment,
 				signal,
 			}),
 		enabled: Boolean(selectedSymbol && selectedSymbol.path),
@@ -3901,6 +2751,7 @@ function AppleDocsSidePane({ ctx }) {
 	});
 
 	const searching = searchQuery.isFetching;
+	const latencyMs = searchQuery.data?.data?.latencyMs;
 	const items = useMemo(() => {
 		if (!hasQuery) return [];
 		if (Array.isArray(searchQuery.data?.data?.results)) {
@@ -3914,48 +2765,64 @@ function AppleDocsSidePane({ ctx }) {
 
 	const liveDoc = selectedSymbol ? docQuery.data || null : null;
 	const loadingDoc = docQuery.isFetching;
+	const selectedRef = selectedSymbol
+		? formatAppleRef(selectedSymbol.framework, selectedSymbol.title)
+		: '';
+	const selectedUrl =
+		selectedSymbol && isSafeAppleDocPath(selectedSymbol.path)
+			? `https://developer.apple.com${selectedSymbol.path}`
+			: 'https://developer.apple.com/documentation/';
 
 	return jsxs('div', {
 		className:
 			'h-full w-full flex flex-col overflow-hidden bg-(--ui-bg-primary) text-(--ui-text-primary)',
 		children: [
+			// Single quiet top chrome bar
 			jsxs('div', {
 				className:
-					'px-3 py-2.5 border-b border-(--ui-stroke-secondary) flex items-center justify-between gap-2 shrink-0 bg-(--ui-bg-primary)',
+					'px-3 pt-2.5 pb-1.5 flex items-center justify-between gap-2 shrink-0',
 				children: [
 					jsxs('div', {
 						className: 'flex items-center gap-2 min-w-0',
 						children: [
-							jsx(AppleDocsBrandMark, {
-								size: 18,
-							}),
+							jsx(AppleDocsBrandMark, { size: 17 }),
 							jsx('span', {
 								className: 'text-xs font-semibold truncate',
 								children: 'Apple Docs',
 							}),
+							activePlatform
+								? jsx('span', {
+										className:
+											'text-[9.5px] px-1.5 py-0.5 rounded-full bg-(--ui-bg-input)/55 text-(--ui-text-tertiary) shrink-0',
+										children: activePlatform,
+									})
+								: null,
 						],
 					}),
 					jsxs('div', {
 						className: 'flex items-center gap-1 shrink-0',
 						children: [
-							jsx(Button, {
-								size: 'xs',
-								variant: 'ghost',
-								title: 'Configure Semantic Search',
-								onClick: () => {
-									safeHaptic('tap');
-									safeNavigate(SEMANTIC_ROUTE);
-								},
-								children: jsxs('span', {
-									style: {
-										display: 'flex',
-										alignItems: 'center',
-										gap: '3px',
+							jsx(SegmentedControl, {
+								value: activeTab,
+								onChange: handleTabChange,
+								options: [
+									{ id: 'docs', label: 'Docs' },
+									{ id: 'errors', label: 'Diagnose' },
+								],
+							}),
+							jsx(Tip, {
+								label: 'Apple Docs Settings',
+								children: jsx(Button, {
+									size: 'xs',
+									variant: 'ghost',
+									onClick: () => {
+										safeHaptic('tap');
+										safeNavigate(SEMANTIC_ROUTE);
 									},
-									children: [
-										jsx(Codicon, { name: 'gear', style: { fontSize: '11px' } }),
-										'Settings',
-									],
+									children: jsx(Codicon, {
+										name: 'gear',
+										style: { fontSize: '12px' },
+									}),
 								}),
 							}),
 						],
@@ -3963,22 +2830,10 @@ function AppleDocsSidePane({ ctx }) {
 				],
 			}),
 
-			jsx('div', {
-				className:
-					'px-3 py-2 border-b border-(--ui-stroke-secondary) shrink-0 bg-(--ui-bg-primary)',
-				children: jsx(SegmentedControl, {
-					value: activeTab,
-					onChange: handleTabChange,
-					options: [
-						{ id: 'docs', label: 'Docs' },
-						{ id: 'errors', label: 'Xcode Errors' },
-					],
-				}),
-			}),
-
 			activeTab === 'errors'
 				? jsx('div', {
-						className: 'flex-1 min-h-0 flex flex-col overflow-hidden p-3 gap-2',
+						className:
+							'flex-1 min-h-0 flex flex-col overflow-hidden px-3 pb-3 pt-1',
 						children: jsx(CompactCompilerLab, {
 							ctx,
 							rows: 5,
@@ -3987,22 +2842,41 @@ function AppleDocsSidePane({ ctx }) {
 					})
 				: selectedSymbol
 					? jsxs('div', {
-							className: 'flex-1 min-h-0 flex flex-col',
+							className: 'flex-1 min-h-0 flex flex-col overflow-hidden',
 							children: [
 								jsxs('div', {
 									className:
-										'px-2.5 py-1.5 border-b border-(--ui-stroke-secondary) flex items-center justify-between gap-2 shrink-0 bg-(--ui-bg-secondary)',
+										'px-3 py-1.5 flex items-center justify-between gap-2 shrink-0',
 									children: [
 										jsx(Button, {
 											size: 'xs',
 											variant: 'ghost',
-											onClick: () => setSelectedSymbol(null),
-											children: '← Results',
+											onClick: () => {
+												safeHaptic('tap');
+												setSelectedSymbol(null);
+											},
+											children: '← Back',
 										}),
-										jsx('span', {
-											className:
-												'text-[10px] font-mono text-(--ui-text-tertiary) truncate max-w-[180px]',
-											children: selectedSymbol.title,
+										jsxs('div', {
+											className: 'flex items-center gap-1 shrink-0',
+											children: [
+												jsx(Button, {
+													size: 'xs',
+													variant: 'secondary',
+													onClick: () =>
+														insertIntoChatComposer(ctx, selectedRef, false),
+													children: 'Insert @apple:',
+												}),
+												jsx(Tip, {
+													label: 'Open on developer.apple.com',
+													children: jsx(Button, {
+														size: 'xs',
+														variant: 'ghost',
+														onClick: () => safeOpenExternal(ctx, selectedUrl),
+														children: '↗',
+													}),
+												}),
+											],
 										}),
 									],
 								}),
@@ -4013,12 +2887,15 @@ function AppleDocsSidePane({ ctx }) {
 										item: selectedSymbol,
 										liveDoc,
 										loadingDoc,
+										onSelectTopic: handleSelectTopic,
+										hideTopActions: true,
 									}),
 								}),
 							],
 						})
 					: jsxs('div', {
-							className: 'flex-1 min-h-0 flex flex-col p-3 gap-2.5',
+							className:
+								'flex-1 min-h-0 flex flex-col px-3 pb-2 pt-1 gap-2 overflow-hidden',
 							children: [
 								jsx(SearchField, {
 									value: q,
@@ -4026,140 +2903,193 @@ function AppleDocsSidePane({ ctx }) {
 										setQ(typeof e === 'string' ? e : (e?.target?.value ?? '')),
 									placeholder: 'Search symbols, Grid*, or React idiom…',
 								}),
+
+								// Fast borderless framework pill strip + More selector
 								jsxs('div', {
-									className: 'flex items-center gap-2',
+									className: 'flex items-center gap-1 flex-wrap shrink-0',
 									children: [
+										...QUICK_PILL_FRAMEWORKS.map((fw) => {
+											const isActive = framework === fw;
+											const label = fw || 'All';
+											return jsx(
+												'button',
+												{
+													type: 'button',
+													onClick: () => {
+														safeHaptic('tap');
+														setFramework(isActive && fw ? '' : fw);
+													},
+													className: isActive
+														? 'rounded-full px-2.5 py-0.5 text-[10.5px] font-medium bg-(--ui-accent)/15 text-(--ui-accent) transition-colors cursor-pointer border-0'
+														: 'rounded-full px-2.5 py-0.5 text-[10.5px] bg-(--ui-bg-input)/40 text-(--ui-text-secondary) hover:text-(--ui-text-primary) hover:bg-(--ui-control-hover-background)/60 transition-colors cursor-pointer border-0',
+													children: label,
+												},
+												label,
+											);
+										}),
 										jsxs(Select, {
-											value: framework || '__all__',
-											onValueChange: (val) =>
-												setFramework(val === '__all__' ? '' : val),
+											value: isMoreFramework ? framework : '__more__',
+											onValueChange: (val) => {
+												safeHaptic('tap');
+												setFramework(val === '__more__' ? '' : val);
+											},
 											children: [
 												jsx(SelectTrigger, {
 													size: 'sm',
-													className: 'flex-1 min-w-0',
+													className: isMoreFramework
+														? 'h-5 px-2 text-[10.5px] rounded-full border-0 bg-(--ui-accent)/15 text-(--ui-accent) w-auto min-w-0'
+														: 'h-5 px-2 text-[10.5px] rounded-full border-0 bg-(--ui-bg-input)/40 text-(--ui-text-tertiary) hover:text-(--ui-text-primary) w-auto min-w-0',
 													children: jsx(SelectValue, {
-														placeholder: 'All Frameworks',
+														placeholder: 'More',
 													}),
 												}),
 												jsxs(SelectContent, {
-													children: TOP_FRAMEWORK_PILLS.map((fw) =>
+													children: [
 														jsx(
 															SelectItem,
 															{
-																value: fw || '__all__',
-																children: fw || 'All Frameworks',
+																value: '__more__',
+																children: 'More',
 															},
-															fw || '__all__',
+															'__more__',
 														),
-													),
+														...MORE_FRAMEWORKS.map((fw) =>
+															jsx(SelectItem, { value: fw, children: fw }, fw),
+														),
+													],
 												}),
-											],
-										}),
-										jsx(SegmentedControl, {
-											value: searchMode,
-											onChange: setSearchMode,
-											options: [
-												{ id: 'semantic', label: 'Hybrid' },
-												{ id: 'lexical', label: 'FTS5' },
 											],
 										}),
 									],
 								}),
-								jsx('div', {
-									className: 'text-[10px] text-(--ui-text-tertiary)',
-									children: searching
-										? 'Searching…'
-										: `${items.length} results`,
-								}),
-								jsx(ScrollArea, {
-									className: 'flex-1 min-h-0',
-									children: items.length
-										? jsxs('div', {
-												className: 'flex flex-col gap-2 pr-1',
-												children: items.map((it) => {
-													const refToken = formatAppleRef(
-														it.framework,
-														it.title,
-													);
-													return jsxs(
-														'div',
-														{
+
+								!hasQuery
+									? jsx(DocsHomeFeed, {
+											ctx,
+											recentSymbols,
+											onSelectSymbol: openSymbolDetail,
+											onSelectQuery: (nextQ) => setQ(nextQ),
+											onSelectFramework: (nextFw) => setFramework(nextFw),
+											onClearRecents: () => clearRecentSymbols(ctx),
+										})
+									: jsxs('div', {
+											className: 'flex-1 min-h-0 flex flex-col gap-1',
+											children: [
+												jsxs('div', {
+													className:
+														'flex items-center justify-between px-1 shrink-0',
+													children: [
+														jsx('span', {
 															className:
-																'rounded-lg border border-(--ui-stroke-secondary) p-2.5 flex flex-col gap-1.5 hover:bg-(--ui-control-hover-background)/50 transition-colors',
-															children: [
-																jsxs('button', {
-																	type: 'button',
-																	className:
-																		'w-full text-left flex flex-col gap-1 cursor-pointer bg-transparent border-0 p-0',
-																	onClick: () => setSelectedSymbol(it),
-																	children: [
-																		jsxs('div', {
+																'text-[10px] text-(--ui-text-tertiary)',
+															children: searching
+																? 'Searching…'
+																: `${items.length} result${items.length === 1 ? '' : 's'}${typeof latencyMs === 'number' && latencyMs > 0 ? ` · ${latencyMs} ms` : ''}`,
+														}),
+														jsx('button', {
+															type: 'button',
+															onClick: () => {
+																safeHaptic('tap');
+																setQ('');
+																setFramework('');
+															},
+															className:
+																'text-[10px] text-(--ui-text-tertiary) hover:text-(--ui-text-primary) transition-colors cursor-pointer bg-transparent border-0 p-0',
+															children: 'Reset',
+														}),
+													],
+												}),
+												jsx(ScrollArea, {
+													className: 'flex-1 min-h-0',
+													children: items.length
+														? jsxs('div', {
+																className: 'flex flex-col gap-0.5 pr-1 pb-3',
+																children: items.map((it) => {
+																	const refToken = formatAppleRef(
+																		it.framework,
+																		it.title,
+																	);
+																	return jsxs(
+																		'div',
+																		{
 																			className:
-																				'flex items-center justify-between gap-1.5 w-full',
+																				'group rounded-lg px-2.5 py-2 flex items-start justify-between gap-2 hover:bg-(--ui-control-hover-background)/60 transition-colors',
 																			children: [
-																				jsx('span', {
+																				jsxs('button', {
+																					type: 'button',
+																					onClick: () => openSymbolDetail(it),
 																					className:
-																						'font-mono text-[11px] font-semibold text-(--ui-text-primary) truncate',
-																					children: it.title,
+																						'min-w-0 flex-1 text-left flex flex-col gap-0.5 cursor-pointer bg-transparent border-0 p-0',
+																					children: [
+																						jsxs('div', {
+																							className:
+																								'flex items-center gap-1.5 min-w-0 w-full',
+																							children: [
+																								jsx('span', {
+																									className:
+																										'font-mono text-[11.5px] font-medium text-(--ui-text-primary) group-hover:text-(--ui-accent) transition-colors truncate',
+																									children: it.title,
+																								}),
+																								it.kind
+																									? jsx('span', {
+																											className:
+																												'text-[9.5px] uppercase tracking-wider text-(--ui-text-tertiary) shrink-0',
+																											children: it.kind,
+																										})
+																									: null,
+																							],
+																						}),
+																						it.abstract
+																							? jsx('span', {
+																									className:
+																										'text-[11px] text-(--ui-text-tertiary) line-clamp-1',
+																									children: it.abstract,
+																								})
+																							: null,
+																					],
 																				}),
-																				jsx(Badge, {
-																					variant: 'muted',
-																					className: 'text-[9px] shrink-0',
-																					children: it.framework,
+																				jsxs('div', {
+																					className:
+																						'flex items-center gap-1 shrink-0 pt-0.5',
+																					children: [
+																						jsx('span', {
+																							className:
+																								'text-[10px] text-(--ui-text-tertiary)',
+																							children: it.framework,
+																						}),
+																						jsx(Tip, {
+																							label: `Insert ${refToken}`,
+																							children: jsx(Button, {
+																								size: 'xs',
+																								variant: 'ghost',
+																								onClick: () =>
+																									insertIntoChatComposer(
+																										ctx,
+																										refToken,
+																										false,
+																									),
+																								children: '@',
+																							}),
+																						}),
+																					],
 																				}),
 																			],
-																		}),
-																		it.abstract
-																			? jsx('span', {
-																					className:
-																						'text-[11px] text-(--ui-text-tertiary) line-clamp-2',
-																					children: it.abstract,
-																				})
-																			: null,
-																	],
+																		},
+																		it.id || it.path,
+																	);
 																}),
-																jsxs('div', {
-																	className:
-																		'flex items-center justify-between gap-1 pt-1 border-t border-(--ui-stroke-secondary)/40',
-																	children: [
-																		jsx(Button, {
-																			size: 'xs',
-																			variant: 'ghost',
-																			onClick: () => setSelectedSymbol(it),
-																			children: 'Docs →',
-																		}),
-																		jsx(Button, {
-																			size: 'xs',
-																			variant: 'ghost',
-																			onClick: () =>
-																				insertIntoChatComposer(
-																					ctx,
-																					refToken,
-																					false,
-																				),
-																			children: 'Insert @apple:',
-																		}),
-																	],
-																}),
-															],
-														},
-														it.id || it.path,
-													);
+															})
+														: jsx(EmptyState, {
+																title: searching
+																	? 'Searching…'
+																	: 'No matching symbols',
+																description: searching
+																	? 'Querying the offline iOS 27.4 index.'
+																	: 'Try a wildcard (Grid*), broader keyword, or another framework.',
+															}),
 												}),
-											})
-										: jsx(EmptyState, {
-												title: hasQuery
-													? searching
-														? 'Searching Apple Docs…'
-														: 'No matching symbols'
-													: 'Search Apple Docs',
-												description: hasQuery
-													? searching
-														? 'Querying the offline documentation index.'
-														: 'Try a broader query or switch framework.'
-													: 'Type a symbol name, wildcard (Grid*), or React idiom.',
-											}),
-								}),
+											],
+										}),
 							],
 						}),
 		],
@@ -4168,116 +3098,17 @@ function AppleDocsSidePane({ ctx }) {
 
 // --- Module: desktop/src/views/settings/AppleDocsSemanticPage.js ---
 /**
- * Apple Developer Documentation Studio — Semantic Search Settings Page
+ * Apple Developer Documentation — Hermes Native Settings Page
  */
 
-function AppleDocsSemanticPage({ ctx, inSettings = false }) {
-	const handleBack = () => {
-		safeHaptic('tap');
-		safeOpenPane('inspector-pane');
-	};
-
-	return jsxs('div', {
-		className: 'h-full w-full flex flex-col overflow-hidden',
-		style: {
-			display: 'flex',
-			flexDirection: 'column',
-			height: '100%',
-			width: '100%',
-			overflow: 'hidden',
-			background: 'var(--ui-bg-primary)',
-			color: 'var(--ui-text-primary)',
-		},
-		children: [
-			// Top Page Header (when accessed via full route)
-			!inSettings &&
-				jsxs('header', {
-					style: {
-						display: 'flex',
-						alignItems: 'center',
-						justifyContent: 'space-between',
-						padding: '16px 24px',
-						borderBottom: '1px solid var(--ui-stroke-secondary)',
-						background: 'var(--ui-bg-secondary)',
-					},
-					children: [
-						jsxs('div', {
-							style: { display: 'flex', alignItems: 'center', gap: '16px' },
-							children: [
-								jsx(Button, {
-									variant: 'ghost',
-									size: 'sm',
-									onClick: handleBack,
-									children: jsxs('span', {
-										style: {
-											display: 'flex',
-											alignItems: 'center',
-											gap: '6px',
-										},
-										children: [
-											jsx(Codicon, { name: 'arrow-left' }),
-											'Back to Docs',
-										],
-									}),
-								}),
-								jsxs('div', {
-									style: {
-										display: 'flex',
-										flexDirection: 'column',
-										gap: '2px',
-									},
-									children: [
-										jsxs('div', {
-											style: {
-												display: 'flex',
-												alignItems: 'center',
-												gap: '8px',
-											},
-											children: [
-												jsx(AppleDocsBrandMark, {
-													size: 24,
-												}),
-												jsx('h1', {
-													style: {
-														margin: 0,
-														fontSize: '18px',
-														fontWeight: 700,
-													},
-													children: 'Semantic Search & Embeddings',
-												}),
-												jsx(Badge, {
-													variant: 'default',
-													children: 'v1.1.0',
-												}),
-												jsx(Badge, {
-													variant: 'outline',
-													children: '118.3k Symbols',
-												}),
-											],
-										}),
-										jsx('p', {
-											style: {
-												margin: 0,
-												fontSize: '12px',
-												color: 'var(--ui-text-secondary)',
-											},
-											children:
-												'Configure in-process local EmbeddingGemma 2, Gemini API, MRL vector dimensions, and hybrid RRF fusion.',
-										}),
-									],
-								}),
-							],
-						}),
-					],
-				}),
-
-			// Main Scrollable Config View
-			jsx(ScrollArea, {
-				className: 'flex-1 min-h-0 w-full',
-				style: { flex: 1, minHeight: 0, width: '100%' },
-				children: jsx(SemanticConfigView, { ctx }),
-			}),
-		],
+function AppleDocsSemanticPage({ ctx }) {
+	return jsx('div', {
+		className:
+			'h-full w-full flex flex-col overflow-hidden bg-(--ui-bg-primary) text-(--ui-text-primary)',
+		children: jsx(ScrollArea, {
+			className: 'flex-1 min-h-0 w-full',
+			children: jsx(AppleDocsSettingsView, { ctx }),
+		}),
 	});
 }
 
@@ -4287,7 +3118,7 @@ function AppleDocsSemanticPage({ ctx, inSettings = false }) {
  */
 
 function runDisposers(disposers) {
-	clearSemanticConfigListeners();
+	clearDockPrefsListeners();
 	clearSidePaneTabListeners();
 	for (const dispose of disposers) {
 		try {
@@ -4306,8 +3137,8 @@ function registerContributions(ctx, entries) {
 		try {
 			const disposeSettings = ctx.registerSettingsPage({
 				id: 'semantic-search',
-				title: 'Apple Docs: Semantic Search',
-				icon: 'sparkle',
+				title: 'Apple Docs',
+				icon: 'book',
 				order: 10,
 				render: () => jsx(AppleDocsSemanticPage, { ctx, inSettings: true }),
 			});
@@ -4372,8 +3203,8 @@ function buildContributions(ctx) {
 					{
 						id: 'semantic-settings',
 						area: settingsArea,
-						title: 'Apple Docs: Semantic Search',
-						data: { icon: 'sparkle' },
+						title: 'Apple Docs',
+						data: { icon: 'book' },
 						render: () => jsx(AppleDocsSemanticPage, { ctx, inSettings: true }),
 					},
 				]),
@@ -4437,15 +3268,14 @@ function buildContributions(ctx) {
 			area: PALETTE_AREA,
 			data: {
 				id: 'apple-docs.configure-semantic',
-				label: 'Apple Docs: Configure Semantic Search & Embeddings',
+				label: 'Apple Docs: Settings & Index Overview',
 				keywords: [
 					'apple',
-					'semantic',
+					'docs',
 					'search',
-					'embeddings',
-					'gemini',
-					'gguf',
-					'vector',
+					'frameworks',
+					'platform',
+					'ios',
 					'config',
 					'settings',
 				],

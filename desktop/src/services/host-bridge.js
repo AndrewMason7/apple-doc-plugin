@@ -34,7 +34,9 @@ export function safeOpenPane(paneId = 'inspector-pane') {
 }
 
 let activeSidePaneTab = 'docs';
+let pendingDockSearchIntent = null;
 const sidePaneTabListeners = new Set();
+const dockSearchIntentListeners = new Set();
 
 export function getSidePaneTab() {
 	return activeSidePaneTab;
@@ -58,8 +60,43 @@ export function subscribeSidePaneTab(listener) {
 	};
 }
 
+export function requestDockFrameworkSearch(framework, query = '') {
+	setSidePaneTab('docs');
+	const intent = {
+		framework: typeof framework === 'string' ? framework.trim() : '',
+		query: typeof query === 'string' ? query.trim() : '',
+	};
+	if (dockSearchIntentListeners.size === 0) {
+		pendingDockSearchIntent = intent;
+		return;
+	}
+	pendingDockSearchIntent = null;
+	for (const listener of dockSearchIntentListeners) {
+		try {
+			listener(intent);
+		} catch {}
+	}
+}
+
+export function subscribeDockSearchIntent(listener) {
+	if (typeof listener !== 'function') return () => {};
+	dockSearchIntentListeners.add(listener);
+	if (pendingDockSearchIntent !== null) {
+		const buffered = pendingDockSearchIntent;
+		pendingDockSearchIntent = null;
+		try {
+			listener(buffered);
+		} catch {}
+	}
+	return () => {
+		dockSearchIntentListeners.delete(listener);
+	};
+}
+
 export function clearSidePaneTabListeners() {
 	sidePaneTabListeners.clear();
+	dockSearchIntentListeners.clear();
+	pendingDockSearchIntent = null;
 	activeSidePaneTab = 'docs';
 }
 

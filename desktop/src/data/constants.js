@@ -1,5 +1,5 @@
 /**
- * Apple Developer Documentation Studio — Constants
+ * Apple Developer Documentation — Desktop Constants
  */
 
 export const PLUGIN_ID = 'apple-doc-plugin';
@@ -20,58 +20,68 @@ export const TOP_FRAMEWORK_PILLS = [
 	'Vision',
 ];
 
-export const DEFAULT_SEMANTIC_CONFIG = {
-	provider: 'auto', // 'auto' | 'local' | 'gemini' | 'lexical'
-	localModelPath: '',
-	dimensions: 768, // 128 | 256 | 512 | 768 | 1024 | 1536 | 2048 | 3072
-	minSimilarity: 0.65, // 0.0 - 1.0
-	preferSemantic: true, // boolean
-	minSemanticItems: 100, // threshold
-	autoImportVectors: true, // boolean
-	enableIdiomExpansion: true, // boolean
-	maxResults: 20, // 5 - 100
-	metalAcceleration: true, // boolean
+export const QUICK_PILL_FRAMEWORKS = [
+	'',
+	'SwiftUI',
+	'FoundationModels',
+	'SwiftData',
+	'UIKit',
+];
+
+export const DEFAULT_DOCK_PREFS = {
+	defaultPlatform: '',
+	liveEnrichment: true,
+	maxResults: 20,
 };
 
-export const PROVIDER_OPTIONS = [
+export const PLATFORM_FILTER_OPTIONS = [
+	{ id: '', label: 'All Platforms' },
+	{ id: 'iOS', label: 'iOS' },
+	{ id: 'macOS', label: 'macOS' },
+	{ id: 'visionOS', label: 'visionOS' },
+	{ id: 'watchOS', label: 'watchOS' },
+];
+
+export const RESULT_LIMIT_OPTIONS = [
+	{ id: '15', label: '15' },
+	{ id: '20', label: '20' },
+	{ id: '50', label: '50' },
+];
+
+export const HOME_IDIOM_SHORTCUTS = [
 	{
-		id: 'auto',
-		label: 'Auto (Recommended)',
-		desc: 'Local GGUF if downloaded, else Gemini API if key set, else FTS5 lexical.',
+		idiom: 'useEffect',
+		ecosystem: 'React',
+		swiftTarget: '.task(id:)',
+		query: 'useEffect',
 	},
 	{
-		id: 'local',
-		label: 'Local GGUF (Offline)',
-		desc: 'EmbeddingGemma 2 via node-llama-cpp with Metal GPU acceleration. 100% private.',
+		idiom: 'localStorage',
+		ecosystem: 'Web',
+		swiftTarget: '@AppStorage',
+		query: 'localStorage',
 	},
 	{
-		id: 'gemini',
-		label: 'Cloud Gemini API',
-		desc: 'Google Gemini Embedding-2 (768-d). Highest ranking quality with diagram previews.',
+		idiom: 'ObservableObject',
+		ecosystem: 'Swift',
+		swiftTarget: '@Observable',
+		query: '@Observable',
 	},
 	{
-		id: 'lexical',
-		label: 'Lexical BM25 Only',
-		desc: 'SQLite FTS5 keyword matching only. Zero vector overhead and zero network calls.',
+		idiom: 'flexbox / grid',
+		ecosystem: 'CSS',
+		swiftTarget: 'LazyVGrid / HStack',
+		query: 'LazyVGrid',
 	},
 ];
 
-export const DIMENSION_OPTIONS = [
-	{ id: '128', label: '128-d (Ultra-compact)' },
-	{ id: '256', label: '256-d (Compact)' },
-	{ id: '512', label: '512-d (Medium)' },
-	{ id: '768', label: '768-d (Shipped Corpus Standard)' },
-	{ id: '1024', label: '1024-d (High)' },
-	{ id: '1536', label: '1536-d (Dense)' },
-	{ id: '2048', label: '2048-d (Very Dense)' },
-	{ id: '3072', label: '3072-d (Maximum)' },
-];
-
-export const PRESET_SEMANTIC_QUERIES = [
-	'React useEffect equivalent',
-	'prevent sheet swipe dismiss',
-	'biometric face id login',
-	'three column sidebar split view',
-	'store sensitive keychain tokens',
-	'shared preferences local storage',
+export const HOME_EXPLORE_FRAMEWORKS = [
+	'FoundationModels',
+	'SwiftUI',
+	'SwiftData',
+	'Observation',
+	'RealityKit',
+	'AppIntents',
+	'Charts',
+	'Testing',
 ];

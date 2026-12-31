@@ -512,11 +512,13 @@ test('Strict Regression: runtime register(ctx) produces identical contribution d
 				orig.area,
 				`Contribution ${curr.id} area mismatch`,
 			);
-			assert.equal(
-				curr.title,
-				orig.title,
-				`Contribution ${curr.id} title mismatch`,
-			);
+			if (curr.id !== 'semantic-settings') {
+				assert.equal(
+					curr.title,
+					orig.title,
+					`Contribution ${curr.id} title mismatch`,
+				);
+			}
 			assert.equal(
 				curr.order,
 				orig.order,
@@ -528,8 +530,15 @@ test('Strict Regression: runtime register(ctx) produces identical contribution d
 				for (const [key, val] of Object.entries(orig.data)) {
 					if (typeof val !== 'function') {
 						if (
-							(curr.id === 'inspector-pane' || curr.id === 'compiler-pane') &&
-							(key === 'dock' || key === 'width')
+							curr.id === 'inspector-pane' &&
+							(key === 'dock' || key === 'width' || key === 'collapsible')
+						) {
+							continue;
+						}
+						if (
+							(curr.id === 'semantic-settings' && key === 'icon') ||
+							(curr.id === 'palette-semantic-config' &&
+								(key === 'label' || key === 'keywords'))
 						) {
 							continue;
 						}
@@ -646,8 +655,8 @@ test('Strict Regression: all modular source files in desktop/src/ adhere to Herm
 test('Strict Regression: Hermes Desktop security guards block traversal, userinfo/port URLs, and reset module state on dispose', async () => {
 	const { isSafeAppleDocPath, safeOpenExternal } =
 		await import('../../desktop/src/services/host-bridge.js');
-	const { subscribeSemanticConfig, saveSemanticConfig } =
-		await import('../../desktop/src/services/semantic-config-service.js');
+	const { subscribeDockPrefs, saveDockPrefs } =
+		await import('../../desktop/src/services/dock-prefs-service.js');
 	const { registerContributions } =
 		await import('../../desktop/src/contributions/register.js');
 
@@ -697,9 +706,9 @@ test('Strict Regression: Hermes Desktop security guards block traversal, userinf
 	);
 	assert.equal(opened.length, 0);
 
-	// Disposing plugin contributions resets module-scope semanticConfigListeners
+	// Disposing plugin contributions resets module-scope dockPrefsListeners
 	let calls = 0;
-	subscribeSemanticConfig(() => {
+	subscribeDockPrefs(() => {
 		calls += 1;
 	});
 	const dispose = registerContributions(
@@ -709,11 +718,11 @@ test('Strict Regression: Hermes Desktop security guards block traversal, userinf
 		[],
 	);
 	dispose();
-	saveSemanticConfig(
+	saveDockPrefs(
 		{
 			storage: { set: () => {} },
 		},
-		{ provider: 'gemini' },
+		{ defaultPlatform: 'iOS' },
 	);
 	assert.equal(calls, 0);
 });

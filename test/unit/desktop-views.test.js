@@ -2,45 +2,127 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import './mock-sdk-loader.js';
 
-test('views, panes, and statusbar chip export valid React components and helpers', async () => {
-	const { AppleDocsSemanticPage } =
-		await import('../../desktop/src/views/settings/AppleDocsSemanticPage.js');
-	const { AppleDocsSidePane } =
-		await import('../../desktop/src/views/panes/AppleDocsSidePane.js');
+function evaluateTree(node, depth = 0) {
+	if (!node || typeof node !== 'object' || depth > 20) return '';
+	let out = '';
+	if (typeof node.type === 'function') {
+		const rendered = node.type(node.props || {});
+		if (rendered) out += evaluateTree(rendered, depth + 1);
+	}
+	const ch = node.props?.children;
+	if (typeof ch === 'string' || typeof ch === 'number') {
+		out += String(ch) + ' ';
+	} else if (Array.isArray(ch)) {
+		for (const item of ch) {
+			if (typeof item === 'string' || typeof item === 'number') {
+				out += String(item) + ' ';
+			} else {
+				out += evaluateTree(item, depth + 1);
+			}
+		}
+	} else if (ch && typeof ch === 'object') {
+		out += evaluateTree(ch, depth + 1);
+	}
+	if (Array.isArray(node.props?.options)) {
+		out += node.props.options.map((o) => o.label).join(' ') + ' ';
+	}
+	return out;
+}
+
+test('DocsHomeFeed renders recents, React-to-SwiftUI idioms, and iOS 27.4 chips', async () => {
+	const { DocsHomeFeed } =
+		await import('../../desktop/src/components/DocsHomeFeed.js');
+
+	assert.equal(typeof DocsHomeFeed, 'function');
+	const tree = DocsHomeFeed({
+		ctx: {},
+		recentSymbols: [
+			{
+				id: '/documentation/swiftui/navigationstack',
+				title: 'NavigationStack',
+				framework: 'SwiftUI',
+				kind: 'struct',
+				path: '/documentation/swiftui/navigationstack',
+			},
+		],
+		onSelectSymbol: () => {},
+		onSelectQuery: () => {},
+		onSelectFramework: () => {},
+		onClearRecents: () => {},
+	});
+	const text = evaluateTree(tree);
+	assert.ok(text.includes('NavigationStack'), 'Must render recent symbol');
+	assert.ok(text.includes('useEffect'), 'Must render React idiom shortcut');
+	assert.ok(
+		text.includes('FoundationModels'),
+		'Must render iOS 27.4 framework chip',
+	);
+});
+
+test('CompactCompilerLab boots clean and empty without pre-stuffed error walls', async () => {
 	const { CompactCompilerLab } =
 		await import('../../desktop/src/views/panes/AppleDocsCompilerPane.js');
+
+	const tree = CompactCompilerLab({ ctx: {} });
+	const text = evaluateTree(tree);
+	assert.equal(
+		text.includes('navigationBarItems'),
+		false,
+		'Diagnose mode must start clean without pre-filled error findings',
+	);
+	assert.equal(
+		text.includes('Diagnose Errors'),
+		false,
+		'Auto-diagnose mode must not render a manual submit button bar',
+	);
+	assert.ok(
+		text.includes('SwiftUI') && text.includes('Combine'),
+		'Empty state must expose compact sample pills',
+	);
+});
+
+test('AppleDocsSidePane renders borderless minimalist chrome, pill filters, and Smart Home Feed', async () => {
+	const { AppleDocsSidePane } =
+		await import('../../desktop/src/views/panes/AppleDocsSidePane.js');
 	const { AppleDocsStatusChip, formatCompactCount } =
 		await import('../../desktop/src/views/status/AppleDocsStatusChip.js');
 	const { setSidePaneTab } =
 		await import('../../desktop/src/services/host-bridge.js');
 
-	assert.equal(typeof AppleDocsSemanticPage, 'function');
-	assert.equal(typeof AppleDocsSidePane, 'function');
-	assert.equal(typeof CompactCompilerLab, 'function');
-	assert.equal(typeof AppleDocsStatusChip, 'function');
-
 	assert.equal(formatCompactCount(118255), '118.3k');
-	assert.equal(formatCompactCount(500), '500');
 
-	// Render settings page
-	const settingsEl = AppleDocsSemanticPage({ ctx: {}, inSettings: true });
-	assert.ok(settingsEl && settingsEl.props);
-
-	// Render side pane (Docs tab and Xcode Errors tab)
 	setSidePaneTab('docs');
-	const sideEl = AppleDocsSidePane({ ctx: {} });
-	assert.ok(sideEl && sideEl.props);
+	const docsTree = AppleDocsSidePane({ ctx: {} });
+	const docsText = evaluateTree(docsTree);
+
+	assert.ok(
+		docsText.includes('Docs') && docsText.includes('Diagnose'),
+		'Top header must expose compact Docs | Diagnose toggle',
+	);
+	assert.equal(
+		docsText.includes('FTS5'),
+		false,
+		'Redundant Hybrid | FTS5 toggle must be removed from search bar',
+	);
+	assert.equal(
+		docsText.includes('More frameworks…'),
+		false,
+		'More selector trigger must stay compact ("More") so pill strip fits 380px width',
+	);
+	assert.ok(
+		docsText.includes('FoundationModels') && docsText.includes('SwiftData'),
+		'Must render fast framework filter pills',
+	);
+	assert.ok(
+		docsText.includes('useEffect'),
+		'Empty search must render Smart Home Feed instead of dead 0-results void',
+	);
 
 	setSidePaneTab('errors');
-	const sideErrorsEl = AppleDocsSidePane({ ctx: {} });
-	assert.ok(sideErrorsEl && sideErrorsEl.props);
+	const errorsTree = AppleDocsSidePane({ ctx: {} });
+	assert.ok(evaluateTree(errorsTree));
 	setSidePaneTab('docs');
 
-	// Render compact compiler lab
-	const compilerEl = CompactCompilerLab({ ctx: {} });
-	assert.ok(compilerEl && compilerEl.props);
-
-	// Render status chip
 	const statusEl = AppleDocsStatusChip({ ctx: {} });
 	assert.ok(statusEl && statusEl.props);
 });

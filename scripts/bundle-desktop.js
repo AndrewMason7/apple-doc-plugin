@@ -22,20 +22,14 @@ const MODULE_ORDER = [
 	'desktop/src/data/fallbacks.js',
 	'desktop/src/services/host-bridge.js',
 	'desktop/src/services/search-service.js',
-	'desktop/src/services/semantic-config-service.js',
+	'desktop/src/services/dock-prefs-service.js',
 	'desktop/src/hooks/useDebouncedValue.js',
 	'desktop/src/components/GlyphSpinner.js',
 	'desktop/src/components/AppleDocsBrandMark.js',
+	'desktop/src/components/DocsHomeFeed.js',
 	'desktop/src/components/SymbolInspectorDetail.js',
 	'desktop/src/components/InlineAppleDocCard.js',
-	'desktop/src/components/semantic/SemanticStatusBanner.js',
-	'desktop/src/components/semantic/SemanticProviderSection.js',
-	'desktop/src/components/semantic/SemanticDimensionsSection.js',
-	'desktop/src/components/semantic/SemanticTuningSection.js',
-	'desktop/src/components/semantic/SemanticSandboxSection.js',
-	'desktop/src/components/semantic/SemanticIndexingSection.js',
-	'desktop/src/components/semantic/SemanticExportSection.js',
-	'desktop/src/components/SemanticConfigView.js',
+	'desktop/src/components/AppleDocsSettingsView.js',
 	'desktop/src/views/status/AppleDocsStatusChip.js',
 	'desktop/src/views/panes/AppleDocsCompilerPane.js',
 	'desktop/src/views/panes/AppleDocsSidePane.js',
@@ -48,12 +42,11 @@ const HEADER = `/**
  * Apple Developer Documentation — Hermes Desktop Plugin (\`desktop/plugin.js\`).
  *
  * Surfaces contributed strictly via \`@hermes/plugin-sdk\`:
- *  1. Unified Dockable Right Pane (\`PANES_AREA\`: Apple Docs Lookup + Xcode Errors tabs beside chat)
- *  2. Semantic Search & Embeddings Settings (\`SETTINGS_PLUGINS_AREA\` via \`ctx.registerSettingsPage\`)
- *     - In-process local GGUF / Apple Silicon Metal GPU acceleration
- *     - Hermes profile secret guidance (Catalog Rule 11 compliant)
- *     - MRL vector dimension selector & hybrid fusion (RRF) tuning
- *     - Real-time interactive semantic search sandbox
+ *  1. Unified Borderless Right Dock Pane (\`PANES_AREA\`: Docs + Diagnose beside chat)
+ *  2. Pure Hermes Settings Page (\`SETTINGS_PLUGINS_AREA\` via \`ctx.registerSettingsPage\`)
+ *     - Live iOS 27.4 SQLite FTS5 + Idiom RRF index overview
+ *     - Reactive Dock & DocC Reader preferences (\`ctx.storage\`)
+ *     - Interactive 49-framework coverage explorer
  *  3. Inline Transcript Directive (\`TRANSCRIPT_DIRECTIVE_AREA\`: \`::apple-doc{...}\` rich API cards in chat)
  *  4. Statusbar Readiness Chip (\`STATUSBAR_AREAS.right\`) + Command Palette (\`PALETTE_AREA\`)
  *
@@ -72,7 +65,7 @@ import {
 	GlyphSpinner as SdkGlyphSpinner,
 	haptic,
 	host,
-	Input,
+	Kbd,
 	PALETTE_AREA,
 	PANES_AREA,
 	ScrollArea,
@@ -90,7 +83,6 @@ import {
 	Textarea,
 	Tip,
 	TRANSCRIPT_DIRECTIVE_AREA,
-	useMutation,
 	usePluginI18n,
 	useQuery,
 } from '@hermes/plugin-sdk';

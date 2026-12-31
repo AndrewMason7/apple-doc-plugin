@@ -131,7 +131,7 @@ export async function fetchPluginIdioms(ctx, { signal } = {}) {
 
 export async function fetchPluginSearch(
 	ctx,
-	{ q, framework, mode, limit, signal },
+	{ q, framework, platform, mode, limit, signal },
 ) {
 	const targetQ = (q || '').trim();
 	if (!targetQ && !framework) {
@@ -145,8 +145,9 @@ export async function fetchPluginSearch(
 	const params = new URLSearchParams();
 	params.set('q', effectiveQ);
 	params.set('mode', effectiveMode);
-	params.set('limit', String(limit || 25));
+	params.set('limit', String(limit || 20));
 	if (framework) params.set('framework', framework);
+	if (platform) params.set('platform', platform);
 	try {
 		const res = await safeRest(
 			ctx,
@@ -162,9 +163,15 @@ export async function fetchPluginSearch(
 	return { data: localSearchFallback(targetQ, framework), apiLive: false };
 }
 
-export async function fetchPluginDoc(ctx, { path, framework, signal }) {
+export async function fetchPluginDoc(
+	ctx,
+	{ path, framework, live = true, signal },
+) {
 	if (!path || !ctx || typeof ctx.rest !== 'function') return null;
-	const params = new URLSearchParams({ path, live: 'true' });
+	const params = new URLSearchParams({
+		path,
+		live: live === false ? 'false' : 'true',
+	});
 	if (framework) params.set('framework', framework);
 	try {
 		const res = await safeRest(

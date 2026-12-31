@@ -3,7 +3,7 @@ import { register } from 'node:module';
 const loaderCode = `
 	const sdkNames = [
 		'Badge', 'Button', 'Codicon', 'CopyButton', 'EmptyState', 'GlyphSpinner',
-		'Input', 'RowButton', 'ScrollArea', 'SearchField', 'SegmentedControl', 'Select',
+		'Input', 'Kbd', 'RowButton', 'ScrollArea', 'SearchField', 'SegmentedControl', 'Select',
 		'SelectContent', 'SelectItem', 'SelectTrigger', 'SelectValue', 'Separator',
 		'StatusDot', 'Switch', 'Tabs', 'TabsList', 'TabsTrigger', 'Textarea', 'Tip'
 	];

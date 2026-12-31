@@ -1,26 +1,36 @@
-import { Badge, Button, CopyButton, ScrollArea } from '@hermes/plugin-sdk';
+import { Button, CopyButton, ScrollArea } from '@hermes/plugin-sdk';
 import { jsx, jsxs } from 'react/jsx-runtime';
 import { GlyphSpinner } from './GlyphSpinner.js';
 import {
 	formatAppleRef,
 	insertIntoChatComposer,
 	isSafeAppleDocPath,
+	safeHaptic,
 	safeOpenExternal,
 } from '../services/host-bridge.js';
 
-export function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
+export function SymbolInspectorDetail({
+	ctx,
+	item,
+	liveDoc,
+	loadingDoc,
+	onSelectTopic = null,
+	hideTopActions = false,
+}) {
 	if (!item) {
 		return jsx('div', {
 			className:
-				'h-full flex items-center justify-center p-8 text-xs text-(--ui-text-tertiary)',
+				'h-full flex items-center justify-center p-6 text-xs text-(--ui-text-tertiary)',
 			children:
-				'Select any Apple SDK symbol on the left to inspect its Swift 6 declaration, availability, and DocC metadata.',
+				'Select any Apple SDK symbol to inspect its Swift 6 declaration, availability, and DocC metadata.',
 		});
 	}
 
 	const doc =
 		liveDoc && liveDoc.ok && liveDoc.path === item.path ? liveDoc : item;
-	const platforms = doc.platforms || item.platforms || [];
+	const platforms = Array.isArray(doc.platforms || item.platforms)
+		? doc.platforms || item.platforms
+		: [];
 	const declaration = doc.declaration || item.declaration || '';
 	const atToken = formatAppleRef(doc.framework, doc.title || item.title);
 	const docCall = `get_documentation({ "path": ${JSON.stringify(String(doc.path ?? ''))}, "framework": ${JSON.stringify(String(doc.framework ?? ''))} })`;
@@ -31,78 +41,79 @@ export function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
 	return jsx(ScrollArea, {
 		className: 'h-full',
 		children: jsxs('div', {
-			className: 'p-5 flex flex-col gap-4',
+			className: 'px-3.5 py-3 flex flex-col gap-3.5',
 			children: [
 				jsxs('div', {
-					className: 'flex items-start justify-between gap-3 flex-wrap',
+					className: 'flex flex-col gap-1 min-w-0',
 					children: [
 						jsxs('div', {
-							className: 'flex flex-col gap-1 min-w-0',
+							className: 'flex items-center justify-between gap-2',
 							children: [
 								jsxs('div', {
-									className: 'flex items-center gap-2 flex-wrap',
+									className: 'flex items-center gap-1.5 flex-wrap',
 									children: [
-										jsx(Badge, {
-											variant: 'muted',
-											children: doc.framework,
-										}),
 										jsx('span', {
 											className:
-												'text-[11px] uppercase tracking-wider text-(--ui-text-tertiary)',
-											children: doc.kind,
+												'text-[10px] font-medium px-2 py-0.5 rounded-full bg-(--ui-bg-input)/60 text-(--ui-text-secondary)',
+											children: doc.framework,
 										}),
-										doc.source
+										doc.kind
 											? jsx('span', {
 													className:
-														'text-[10px] px-1.5 py-0.5 rounded border border-(--ui-stroke-secondary) text-(--ui-text-tertiary)',
-													children: doc.source,
+														'text-[10px] uppercase tracking-wider text-(--ui-text-tertiary)',
+													children: doc.kind,
 												})
 											: null,
 										loadingDoc ? jsx(GlyphSpinner, {}) : null,
 									],
 								}),
-								jsx('h2', {
-									className:
-										'text-base font-semibold font-mono text-(--ui-text-primary) break-all mt-1',
-									children: doc.title,
-								}),
-								jsx('span', {
-									className:
-										'text-[11px] font-mono text-(--ui-text-tertiary) break-all',
-									children: doc.path,
-								}),
-							],
-						}),
-						jsxs('div', {
-							className: 'flex items-center gap-1.5 flex-wrap',
-							children: [
-								jsx(Button, {
-									size: 'sm',
-									variant: 'secondary',
-									onClick: () => insertIntoChatComposer(ctx, atToken, true),
-									children: `Insert ${atToken}`,
-								}),
 								jsx(CopyButton, { text: docCall }),
-								jsx(Button, {
-									size: 'sm',
-									variant: 'ghost',
-									onClick: () => safeOpenExternal(ctx, safeDocUrl),
-									children: 'developer.apple.com ↗',
-								}),
 							],
 						}),
+						jsx('h2', {
+							className:
+								'text-[15px] font-semibold font-mono text-(--ui-text-primary) break-words leading-snug mt-0.5',
+							children: doc.title,
+						}),
+						doc.path
+							? jsx('span', {
+									className:
+										'text-[10.5px] font-mono text-(--ui-text-tertiary) break-all',
+									children: doc.path,
+								})
+							: null,
+						!hideTopActions
+							? jsxs('div', {
+									className: 'flex items-center gap-1.5 flex-wrap pt-1.5',
+									children: [
+										jsx(Button, {
+											size: 'xs',
+											variant: 'secondary',
+											onClick: () =>
+												insertIntoChatComposer(ctx, atToken, false),
+											children: `Insert ${atToken}`,
+										}),
+										jsx(Button, {
+											size: 'xs',
+											variant: 'ghost',
+											onClick: () => safeOpenExternal(ctx, safeDocUrl),
+											children: 'Apple Docs ↗',
+										}),
+									],
+								})
+							: null,
 					],
 				}),
 
-				platforms.length
+				platforms.length > 0
 					? jsxs('div', {
-							className: 'flex items-center gap-1.5 flex-wrap',
+							className: 'flex items-center gap-1 flex-wrap',
 							children: platforms.map((p) =>
 								jsx(
 									'span',
 									{
 										className:
-											'text-[11px] px-2 py-0.5 rounded-md border border-(--ui-stroke-secondary) bg-(--ui-bg-input)/40 text-(--ui-text-secondary)',
+											'text-[10px] px-2 py-0.5 rounded-full bg-(--ui-bg-input)/45 text-(--ui-text-secondary)',
 										children: p,
 									},
 									p,
@@ -114,14 +125,15 @@ export function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
 				doc.deprecation
 					? jsxs('div', {
 							className:
-								'rounded-lg border border-(--ui-stroke-secondary) bg-(--ui-bg-input)/60 p-3 text-xs text-(--ui-text-primary)',
+								'rounded-xl bg-(--ui-bg-input)/60 px-3 py-2.5 text-xs text-(--ui-text-primary)',
 							children: [
 								jsx('div', {
-									className: 'font-semibold mb-1',
-									children: 'Deprecation Notice',
+									className:
+										'text-[10px] font-semibold uppercase tracking-wider text-(--ui-accent) mb-0.5',
+									children: 'Deprecated',
 								}),
 								jsx('div', {
-									className: 'text-(--ui-text-secondary)',
+									className: 'text-[11.5px] text-(--ui-text-secondary)',
 									children: doc.deprecation,
 								}),
 							],
@@ -130,53 +142,53 @@ export function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
 
 				doc.abstract
 					? jsx('p', {
-							className: 'text-sm leading-relaxed text-(--ui-text-secondary)',
+							className:
+								'text-[12px] leading-relaxed text-(--ui-text-secondary)',
 							children: doc.abstract,
 						})
 					: null,
 
 				declaration
 					? jsxs('div', {
-							className: 'flex flex-col gap-1.5',
+							className: 'flex flex-col gap-1',
 							children: [
 								jsxs('div', {
-									className: 'flex items-center justify-between',
+									className: 'flex items-center justify-between px-0.5',
 									children: [
 										jsx('span', {
 											className:
-												'text-[11px] font-semibold uppercase tracking-wider text-(--ui-text-tertiary)',
-											children: 'Swift Declaration',
+												'text-[10px] font-medium uppercase tracking-wider text-(--ui-text-tertiary)',
+											children: 'Declaration',
 										}),
 										jsx(CopyButton, { text: declaration }),
 									],
 								}),
 								jsx('pre', {
 									className:
-										'rounded-lg border border-(--ui-stroke-secondary) bg-(--ui-bg-input)/50 p-3 text-xs font-mono text-(--ui-text-primary) overflow-x-auto whitespace-pre-wrap',
+										'rounded-xl bg-(--ui-bg-input)/45 p-3 text-[11px] font-mono text-(--ui-text-primary) overflow-x-auto whitespace-pre-wrap break-words leading-relaxed',
 									children: declaration,
 								}),
 							],
 						})
 					: null,
 
-				Array.isArray(doc.parameters) && doc.parameters.length
+				Array.isArray(doc.parameters) && doc.parameters.length > 0
 					? jsxs('div', {
-							className: 'flex flex-col gap-1.5',
+							className: 'flex flex-col gap-1',
 							children: [
 								jsx('span', {
 									className:
-										'text-[11px] font-semibold uppercase tracking-wider text-(--ui-text-tertiary)',
+										'text-[10px] font-medium uppercase tracking-wider text-(--ui-text-tertiary) px-0.5',
 									children: 'Parameters',
 								}),
 								jsxs('div', {
-									className:
-										'flex flex-col gap-1 text-xs text-(--ui-text-secondary)',
+									className: 'flex flex-col gap-1',
 									children: doc.parameters.map((paramLine, idx) =>
 										jsx(
 											'div',
 											{
 												className:
-													'rounded-md bg-(--ui-bg-input)/30 px-3 py-2 font-mono text-[11px]',
+													'rounded-lg bg-(--ui-bg-input)/35 px-2.5 py-1.5 font-mono text-[11px] text-(--ui-text-secondary) break-words',
 												children: paramLine,
 											},
 											`param-${idx}`,
@@ -187,45 +199,67 @@ export function SymbolInspectorDetail({ ctx, item, liveDoc, loadingDoc }) {
 						})
 					: null,
 
-				Array.isArray(doc.topics) && doc.topics.length
+				Array.isArray(doc.topics) && doc.topics.length > 0
 					? jsxs('div', {
-							className: 'flex flex-col gap-2 pt-1',
+							className: 'flex flex-col gap-2.5 pt-1',
 							children: [
 								jsx('span', {
 									className:
-										'text-[11px] font-semibold uppercase tracking-wider text-(--ui-text-tertiary)',
-									children: 'Related DocC Topics',
+										'text-[10px] font-medium uppercase tracking-wider text-(--ui-text-tertiary) px-0.5',
+									children: 'Topics',
 								}),
-								...doc.topics.slice(0, 3).map((sec) =>
+								...doc.topics.slice(0, 4).map((sec) =>
 									jsxs(
 										'div',
 										{
-											className:
-												'rounded-lg border border-(--ui-stroke-secondary) p-3 flex flex-col gap-1',
+											className: 'flex flex-col gap-0.5',
 											children: [
 												jsx('div', {
 													className:
-														'text-xs font-semibold text-(--ui-text-primary)',
+														'text-[11px] font-medium text-(--ui-text-secondary) px-1 mb-0.5',
 													children: sec.title,
 												}),
-												...(sec.items || []).map((it) =>
-													jsxs(
-														'div',
+												...(sec.items || []).slice(0, 6).map((it) => {
+													const canTap =
+														typeof onSelectTopic === 'function' && it.title;
+													return jsx(
+														'button',
 														{
+															type: 'button',
+															disabled: !canTap,
+															onClick: () => {
+																if (!canTap) return;
+																safeHaptic('tap');
+																onSelectTopic({
+																	title: it.title,
+																	path: it.url || '',
+																	framework: doc.framework,
+																	abstract: it.abstract || '',
+																});
+															},
 															className:
-																'text-[11px] text-(--ui-text-secondary)',
-															children: [
-																jsx('span', {
-																	className:
-																		'font-mono text-(--ui-text-primary)',
-																	children: it.title,
-																}),
-																it.abstract ? ` — ${it.abstract}` : '',
-															],
+																'group w-full text-left rounded-lg px-2 py-1.5 hover:bg-(--ui-control-hover-background)/60 transition-colors cursor-pointer bg-transparent border-0',
+															children: jsxs('div', {
+																className: 'flex flex-col gap-0.5',
+																children: [
+																	jsx('span', {
+																		className:
+																			'font-mono text-[11px] text-(--ui-text-primary) group-hover:text-(--ui-accent) transition-colors break-words',
+																		children: it.title,
+																	}),
+																	it.abstract
+																		? jsx('span', {
+																				className:
+																					'text-[10.5px] text-(--ui-text-tertiary) line-clamp-2',
+																				children: it.abstract,
+																			})
+																		: null,
+																],
+															}),
 														},
 														it.url || it.title,
-													),
-												),
+													);
+												}),
 											],
 										},
 										sec.title,

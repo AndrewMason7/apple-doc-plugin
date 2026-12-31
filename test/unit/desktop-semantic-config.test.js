@@ -2,28 +2,37 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import './mock-sdk-loader.js';
 
-test('Semantic Config: DEFAULT_SEMANTIC_CONFIG schema and defaults', async () => {
-	const { DEFAULT_SEMANTIC_CONFIG, PROVIDER_OPTIONS, DIMENSION_OPTIONS } =
-		await import('../../desktop/src/data/constants.js');
+test('Dock Prefs: DEFAULT_DOCK_PREFS and filter constants', async () => {
+	const {
+		DEFAULT_DOCK_PREFS,
+		QUICK_PILL_FRAMEWORKS,
+		PLATFORM_FILTER_OPTIONS,
+		RESULT_LIMIT_OPTIONS,
+	} = await import('../../desktop/src/data/constants.js');
 
-	assert.equal(DEFAULT_SEMANTIC_CONFIG.provider, 'auto');
-	assert.equal(DEFAULT_SEMANTIC_CONFIG.dimensions, 768);
-	assert.equal(DEFAULT_SEMANTIC_CONFIG.minSimilarity, 0.65);
-	assert.equal(DEFAULT_SEMANTIC_CONFIG.preferSemantic, true);
-	assert.equal(DEFAULT_SEMANTIC_CONFIG.minSemanticItems, 100);
-	assert.equal(DEFAULT_SEMANTIC_CONFIG.autoImportVectors, true);
-	assert.equal(DEFAULT_SEMANTIC_CONFIG.enableIdiomExpansion, true);
-	assert.equal(DEFAULT_SEMANTIC_CONFIG.metalAcceleration, true);
-	assert.equal(DEFAULT_SEMANTIC_CONFIG.maxResults, 20);
-
-	assert.ok(PROVIDER_OPTIONS.some((p) => p.id === 'local'));
-	assert.ok(PROVIDER_OPTIONS.some((p) => p.id === 'gemini'));
-	assert.ok(DIMENSION_OPTIONS.some((d) => d.id === '768'));
+	assert.equal(DEFAULT_DOCK_PREFS.defaultPlatform, '');
+	assert.equal(DEFAULT_DOCK_PREFS.liveEnrichment, true);
+	assert.equal(DEFAULT_DOCK_PREFS.maxResults, 20);
+	assert.deepEqual(QUICK_PILL_FRAMEWORKS, [
+		'',
+		'SwiftUI',
+		'FoundationModels',
+		'SwiftData',
+		'UIKit',
+	]);
+	assert.ok(PLATFORM_FILTER_OPTIONS.some((p) => p.id === 'iOS'));
+	assert.ok(PLATFORM_FILTER_OPTIONS.some((p) => p.id === 'visionOS'));
+	assert.ok(RESULT_LIMIT_OPTIONS.some((r) => r.id === '20'));
 });
 
-test('Semantic Config: load, save, and reset with ctx.storage', async () => {
-	const { loadSemanticConfig, saveSemanticConfig, resetSemanticConfig } =
-		await import('../../desktop/src/services/semantic-config-service.js');
+test('Dock Prefs: load, save, reset, and sanitize corrupted ctx.storage', async () => {
+	const {
+		loadDockPrefs,
+		saveDockPrefs,
+		resetDockPrefs,
+		subscribeDockPrefs,
+		clearDockPrefsListeners,
+	} = await import('../../desktop/src/services/dock-prefs-service.js');
 
 	const storageMap = new Map();
 	const mockCtx = {
@@ -35,350 +44,302 @@ test('Semantic Config: load, save, and reset with ctx.storage', async () => {
 		},
 	};
 
-	// 1. Load when empty -> defaults
-	const initial = loadSemanticConfig(mockCtx);
-	assert.equal(initial.provider, 'auto');
+	const initial = loadDockPrefs(mockCtx);
+	assert.deepEqual(initial, {
+		defaultPlatform: '',
+		liveEnrichment: true,
+		maxResults: 20,
+	});
 
-	// 2. Save custom (must strip any secret key per Catalog Rule 11)
-	const custom = {
-		...initial,
-		provider: 'local',
-		dimensions: 1024,
-		geminiApiKey: 'should-never-be-persisted',
-	};
-	const saved = saveSemanticConfig(mockCtx, custom);
+	let notified = null;
+	const unsub = subscribeDockPrefs((next) => {
+		notified = next;
+	});
+
+	const saved = saveDockPrefs(mockCtx, {
+		defaultPlatform: 'iOS',
+		liveEnrichment: false,
+		maxResults: 50,
+		geminiApiKey: 'must-never-persist',
+	});
 	assert.equal(saved, true);
-	assert.equal(storageMap.get('semanticConfig').provider, 'local');
-	assert.equal(
-		'geminiApiKey' in storageMap.get('semanticConfig'),
-		false,
-		'geminiApiKey must never be persisted to ctx.storage',
-	);
+	assert.equal(notified?.defaultPlatform, 'iOS');
+	assert.equal(notified?.liveEnrichment, false);
+	assert.equal(notified?.maxResults, 50);
+	assert.equal('geminiApiKey' in storageMap.get('dockPrefs'), false);
 
-	// 3. Reload (also strips any legacy stored secret key)
-	storageMap.set('semanticConfig', {
-		...storageMap.get('semanticConfig'),
-		geminiApiKey: 'legacy-secret',
-	});
-	const reloaded = loadSemanticConfig(mockCtx);
-	assert.equal(reloaded.provider, 'local');
-	assert.equal(reloaded.dimensions, 1024);
-	assert.equal('geminiApiKey' in reloaded, false);
-
-	// 4. Reset
-	const reset = resetSemanticConfig(mockCtx);
-	assert.equal(reset.provider, 'auto');
-	assert.equal(storageMap.has('semanticConfig'), false);
-});
-
-test('Semantic Config: generateEnvSnippet produces valid environment variables without secrets', async () => {
-	const { generateEnvSnippet } =
-		await import('../../desktop/src/services/semantic-config-service.js');
-
-	const env = generateEnvSnippet({
-		provider: 'local',
-		dimensions: 768,
-		geminiApiKey: 'AIzaSyTest123',
-		localModelPath: '/opt/models/gemma.gguf',
-		autoImportVectors: false,
+	// Corrupted storage values must sanitize safely
+	storageMap.set('dockPrefs', 'corrupted-string');
+	assert.deepEqual(loadDockPrefs(mockCtx), {
+		defaultPlatform: '',
+		liveEnrichment: true,
+		maxResults: 20,
 	});
 
-	assert.ok(env.includes('APPLE_DOCS_EMBEDDING_PROVIDER=local'));
-	assert.ok(env.includes('APPLE_DOCS_EMBEDDING_DIMENSIONS=768'));
-	assert.equal(
-		env.includes('AIzaSyTest123'),
-		false,
-		'env snippet must never serialize raw API keys',
-	);
-	assert.ok(env.includes('# GEMINI_API_KEY=your_gemini_api_key_here'));
-	assert.ok(
-		env.includes('APPLE_DOCS_EMBEDDING_MODEL_PATH=/opt/models/gemma.gguf'),
-	);
-	assert.ok(env.includes('APPLE_DOCS_SKIP_AUTO_IMPORT=1'));
-});
-
-test('Semantic Config: generateMcpConfigSnippet produces valid JSON schema with env placeholder', async () => {
-	const { generateMcpConfigSnippet } =
-		await import('../../desktop/src/services/semantic-config-service.js');
-
-	const jsonStr = generateMcpConfigSnippet({
-		provider: 'gemini',
-		dimensions: 768,
-		geminiApiKey: 'AIzaKey',
+	storageMap.set('dockPrefs', {
+		defaultPlatform: 'EvilPlatform',
+		liveEnrichment: 'no',
+		maxResults: 999999,
 	});
+	const sanitized = loadDockPrefs(mockCtx);
+	assert.equal(sanitized.defaultPlatform, '');
+	assert.equal(sanitized.liveEnrichment, true);
+	assert.equal(sanitized.maxResults, 50);
 
-	const parsed = JSON.parse(jsonStr);
-	assert.ok(parsed.mcpServers['apple-docs']);
-	assert.equal(
-		parsed.mcpServers['apple-docs'].env.APPLE_DOCS_EMBEDDING_PROVIDER,
-		'gemini',
-	);
-	assert.equal(
-		parsed.mcpServers['apple-docs'].env.GEMINI_API_KEY,
-		'${GEMINI_API_KEY}',
-	);
-	assert.equal(
-		parsed.mcpServers['apple-docs'].env.APPLE_DOCS_EMBEDDING_DIMENSIONS,
-		'768',
-	);
+	for (const badLimit of [null, '', false, []]) {
+		storageMap.set('dockPrefs', { maxResults: badLimit });
+		assert.equal(
+			loadDockPrefs(mockCtx).maxResults,
+			20,
+			`Non-numeric maxResults (${JSON.stringify(badLimit)}) must fall back to 20, not 5`,
+		);
+	}
+
+	unsub();
+	const reset = resetDockPrefs(mockCtx);
+	assert.equal(reset.defaultPlatform, '');
+	assert.equal(storageMap.has('dockPrefs'), false);
+	clearDockPrefsListeners();
 });
 
-test('Semantic Config: generateDoccIndexCommand produces POSIX-safe CLI invocation', async () => {
-	const { generateDoccIndexCommand, generateEnvSnippet } =
-		await import('../../desktop/src/services/semantic-config-service.js');
+test('Recent Symbols: record dedupes, caps at 8, sanitizes bad entries, and clears', async () => {
+	const {
+		loadRecentSymbols,
+		recordRecentSymbol,
+		clearRecentSymbols,
+		clearDockPrefsListeners,
+	} = await import('../../desktop/src/services/dock-prefs-service.js');
 
-	// Default
-	assert.equal(generateDoccIndexCommand(), 'apple-doc-plugin index-xcode');
-
-	// Path only (POSIX single-quoted)
-	assert.equal(
-		generateDoccIndexCommand({ path: '/tmp/MySDK.doccarchive' }),
-		"apple-doc-plugin index-xcode --path '/tmp/MySDK.doccarchive'",
-	);
-
-	// Framework filter (POSIX single-quoted)
-	assert.equal(
-		generateDoccIndexCommand({ framework: 'SwiftUI' }),
-		"apple-doc-plugin index-xcode --framework 'SwiftUI'",
-	);
-
-	// Dry run mode + quote escaping against shell injection
-	assert.equal(
-		generateDoccIndexCommand({
-			path: "/tmp/Custom's$(id).doccarchive",
-			framework: 'CustomUI;rm -rf /',
-			dryRun: true,
-		}),
-		"apple-doc-plugin index-xcode --path '/tmp/Custom'\\''s$(id).doccarchive' --framework 'CustomUI;rm -rf /' --dry-run",
-	);
-
-	// Newline/CR stripping in .env export
-	const envSafe = generateEnvSnippet({
-		provider: 'local',
-		localModelPath: '/tmp/model.gguf\nINJECTED=1\r',
-	});
-	assert.equal(envSafe.includes('\nINJECTED=1'), false);
-});
-
-test('Semantic Config: SemanticConfigView renders all sections safely', async () => {
-	const { SemanticConfigView } =
-		await import('../../desktop/src/components/SemanticConfigView.js');
-
+	const storageMap = new Map();
 	const mockCtx = {
-		storage: { get: () => null, set: () => {} },
-		rest: async () => ({ results: [], ok: true }),
-	};
-
-	const vnode = SemanticConfigView({
-		ctx: mockCtx,
-		stats: { semanticItemCount: 19473, ok: true },
-		apiLive: true,
-	});
-	assert.ok(vnode, 'View must return a vnode');
-	assert.equal(vnode.type, 'div');
-	assert.ok(Array.isArray(vnode.props.children));
-});
-
-test('Semantic Config: modular subcomponents render with strict Separation of Concerns (SoC)', async () => {
-	const { DEFAULT_SEMANTIC_CONFIG } =
-		await import('../../desktop/src/data/constants.js');
-	const { SemanticStatusBanner } =
-		await import('../../desktop/src/components/semantic/SemanticStatusBanner.js');
-	const { SemanticProviderSection } =
-		await import('../../desktop/src/components/semantic/SemanticProviderSection.js');
-	const { SemanticDimensionsSection } =
-		await import('../../desktop/src/components/semantic/SemanticDimensionsSection.js');
-	const { SemanticTuningSection } =
-		await import('../../desktop/src/components/semantic/SemanticTuningSection.js');
-	const { SemanticSandboxSection } =
-		await import('../../desktop/src/components/semantic/SemanticSandboxSection.js');
-	const { SemanticIndexingSection } =
-		await import('../../desktop/src/components/semantic/SemanticIndexingSection.js');
-	const { SemanticExportSection } =
-		await import('../../desktop/src/components/semantic/SemanticExportSection.js');
-
-	const mockCtx = {
-		storage: { get: () => null, set: () => {} },
-	};
-	const noop = () => {};
-
-	// 1. Status Banner
-	const banner = SemanticStatusBanner({
-		config: DEFAULT_SEMANTIC_CONFIG,
-		vectorCount: 19473,
-		isHybridReady: true,
-		isOnline: true,
-	});
-	assert.ok(banner, 'SemanticStatusBanner must render');
-	assert.equal(banner.type, 'div');
-
-	// 2. Provider Section
-	const provider = SemanticProviderSection({
-		ctx: mockCtx,
-		config: DEFAULT_SEMANTIC_CONFIG,
-		updateField: noop,
-	});
-	assert.ok(provider, 'SemanticProviderSection must render');
-	assert.equal(provider.type, 'section');
-
-	// 3. Dimensions Section
-	const dimensions = SemanticDimensionsSection({
-		config: DEFAULT_SEMANTIC_CONFIG,
-		updateField: noop,
-	});
-	assert.ok(dimensions, 'SemanticDimensionsSection must render');
-	assert.equal(dimensions.type, 'section');
-
-	// 4. Tuning Section
-	const tuning = SemanticTuningSection({
-		config: DEFAULT_SEMANTIC_CONFIG,
-		updateField: noop,
-	});
-	assert.ok(tuning, 'SemanticTuningSection must render');
-	assert.equal(tuning.type, 'section');
-
-	// 5. Sandbox Section (verifies live `hit.score` renders badge)
-	const sandbox = SemanticSandboxSection({
-		sandboxQuery: 'NavigationSplitView',
-		setSandboxQuery: noop,
-		handleRunSandbox: noop,
-		sandboxMutation: {
-			isPending: false,
-			data: {
-				latencyMs: 3.2,
-				mode: 'semantic',
-				results: [
-					{
-						id: '1',
-						title: 'NavigationSplitView',
-						framework: 'SwiftUI',
-						abstract: 'Split view container',
-						score: 0.912,
-					},
-				],
-			},
+		storage: {
+			get: (key, fallback) =>
+				storageMap.has(key) ? storageMap.get(key) : fallback,
+			set: (key, val) => storageMap.set(key, val),
+			remove: (key) => storageMap.delete(key),
 		},
-	});
-	assert.ok(sandbox, 'SemanticSandboxSection must render');
-	assert.equal(sandbox.type, 'section');
-	assert.ok(
-		JSON.stringify(sandbox).includes('Score: 0.91'),
-		'SemanticSandboxSection must render score badge from hit.score',
-	);
+	};
 
-	// 6. Indexing Section
-	const indexing = SemanticIndexingSection({
-		activeStats: { symbolCount: 95899, dbSizeMb: 184.4 },
-		vectorCount: 19473,
-		isHybridReady: true,
-		doccPath: '',
-		setDoccPath: noop,
-		doccFramework: '',
-		setDoccFramework: noop,
-		doccDryRun: false,
-		setDoccDryRun: noop,
-		doccCommand: 'apple-doc-plugin index-xcode',
-	});
-	assert.ok(indexing, 'SemanticIndexingSection must render');
-	assert.equal(indexing.type, 'section');
+	assert.deepEqual(loadRecentSymbols(mockCtx), []);
 
-	// 7. Export Section
-	const exportSec = SemanticExportSection({
-		handleReset: noop,
-		handleSave: noop,
-		isDirty: false,
-		exportFormat: 'env',
-		setExportFormat: noop,
-		envSnippet: '# env',
-		mcpSnippet: '{}',
+	for (let i = 1; i <= 10; i++) {
+		recordRecentSymbol(mockCtx, {
+			title: `Symbol${i}`,
+			framework: 'SwiftUI',
+			kind: 'struct',
+			path: `/documentation/swiftui/symbol${i}`,
+		});
+	}
+	const afterTen = loadRecentSymbols(mockCtx);
+	assert.equal(afterTen.length, 8, 'Recents must cap at 8 items');
+	assert.equal(afterTen[0].title, 'Symbol10');
+
+	// Recording an existing symbol moves it to front without duplicating
+	recordRecentSymbol(mockCtx, {
+		title: 'Symbol5',
+		framework: 'SwiftUI',
+		kind: 'struct',
+		path: '/documentation/swiftui/symbol5',
 	});
-	assert.ok(exportSec, 'SemanticExportSection must render');
-	assert.equal(exportSec.type, 'section');
+	const deduped = loadRecentSymbols(mockCtx);
+	assert.equal(deduped.length, 8);
+	assert.equal(deduped[0].title, 'Symbol5');
+
+	// Corrupted array entries in storage are dropped cleanly
+	storageMap.set('recentSymbols', [null, 42, { title: '' }, deduped[0]]);
+	const cleaned = loadRecentSymbols(mockCtx);
+	assert.equal(cleaned.length, 1);
+	assert.equal(cleaned[0].title, 'Symbol5');
+
+	clearRecentSymbols(mockCtx);
+	assert.deepEqual(loadRecentSymbols(mockCtx), []);
+	clearDockPrefsListeners();
 });
 
-test('Semantic Config: AppleDocsSemanticPage renders both standalone and inSettings', async () => {
+test('Search & Host Bridge: platform filter, live toggle, and dock framework jump propagate cleanly', async () => {
+	const { fetchPluginSearch, fetchPluginDoc } =
+		await import('../../desktop/src/services/search-service.js');
+	const {
+		requestDockFrameworkSearch,
+		subscribeDockSearchIntent,
+		getSidePaneTab,
+		clearSidePaneTabListeners,
+	} = await import('../../desktop/src/services/host-bridge.js');
+
+	const seenUrls = [];
+	const mockCtx = {
+		rest: async (url) => {
+			seenUrls.push(url);
+			if (url.startsWith('/search')) return { results: [] };
+			return { ok: true, path: '/documentation/swiftui/view' };
+		},
+	};
+
+	await fetchPluginSearch(mockCtx, {
+		q: 'NavigationStack',
+		framework: 'SwiftUI',
+		platform: 'iOS',
+		limit: 15,
+	});
+	assert.ok(
+		seenUrls[0].includes('platform=iOS') && seenUrls[0].includes('limit=15'),
+		`Expected platform=iOS & limit=15 in ${seenUrls[0]}`,
+	);
+
+	await fetchPluginDoc(mockCtx, {
+		path: '/documentation/swiftui/view',
+		framework: 'SwiftUI',
+		live: false,
+	});
+	assert.ok(
+		seenUrls[1].includes('live=false'),
+		`Expected live=false in ${seenUrls[1]}`,
+	);
+
+	let jumpedTo = null;
+	const unsub = subscribeDockSearchIntent((intent) => {
+		jumpedTo = intent;
+	});
+	requestDockFrameworkSearch('FoundationModels');
+	assert.equal(getSidePaneTab(), 'docs');
+	assert.deepEqual(jumpedTo, { framework: 'FoundationModels', query: '' });
+	unsub();
+
+	// Unmounted dock jump: firing BEFORE subscribe/mount must buffer and deliver once
+	requestDockFrameworkSearch('RealityKit', 'Entity');
+	let lateJumped = null;
+	const unsubLate = subscribeDockSearchIntent((intent) => {
+		lateJumped = intent;
+	});
+	assert.deepEqual(
+		lateJumped,
+		{ framework: 'RealityKit', query: 'Entity' },
+		'Buffered jump intent must deliver when dock mounts after Settings click',
+	);
+	unsubLate();
+
+	let replayJumped = null;
+	const unsubReplay = subscribeDockSearchIntent((intent) => {
+		replayJumped = intent;
+	});
+	assert.equal(
+		replayJumped,
+		null,
+		'Consumed jump intent must not replay on subsequent mounts',
+	);
+	unsubReplay();
+	clearSidePaneTabListeners();
+});
+
+function collectTextAndClicks(node, clicks = [], depth = 0) {
+	if (!node || typeof node !== 'object' || depth > 20) return '';
+	let out = '';
+	if (typeof node.props?.onClick === 'function') {
+		clicks.push({ fn: node.props.onClick, node });
+	}
+	if (typeof node.type === 'function') {
+		const rendered = node.type(node.props || {});
+		if (rendered) out += collectTextAndClicks(rendered, clicks, depth + 1);
+	}
+	const ch = node.props?.children;
+	if (typeof ch === 'string' || typeof ch === 'number') {
+		out += String(ch) + ' ';
+	} else if (Array.isArray(ch)) {
+		for (const item of ch) {
+			if (typeof item === 'string' || typeof item === 'number') {
+				out += String(item) + ' ';
+			} else {
+				out += collectTextAndClicks(item, clicks, depth + 1);
+			}
+		}
+	} else if (ch && typeof ch === 'object') {
+		out += collectTextAndClicks(ch, clicks, depth + 1);
+	}
+	if (Array.isArray(node.props?.options)) {
+		out += node.props.options.map((o) => o.label).join(' ') + ' ';
+	}
+	return out;
+}
+
+test('Pure Hermes Settings: AppleDocsSettingsView renders clean index health, dock prefs, and 49-framework grid with zero Node MCP bloat', async () => {
+	const { AppleDocsSettingsView } =
+		await import('../../desktop/src/components/AppleDocsSettingsView.js');
+	const { subscribeDockSearchIntent, clearSidePaneTabListeners } =
+		await import('../../desktop/src/services/host-bridge.js');
+
+	const clicks = [];
+	const tree = AppleDocsSettingsView({ ctx: {} });
+	const text = collectTextAndClicks(tree, clicks);
+
+	assert.ok(text.includes('118,255'), 'Must display 118,255 symbol count');
+	assert.ok(text.includes('49'), 'Must display 49 framework count');
+	assert.ok(
+		text.includes('FoundationModels') && text.includes('SwiftUI'),
+		'Must render 49-framework coverage explorer',
+	);
+	assert.ok(
+		text.includes('visionOS'),
+		'Must expose default platform filter pills',
+	);
+
+	// Zero Node MCP / GGUF / scary orange vector bloat
+	for (const bloat of ['Vectors Needed', 'GGUF', 'Matryoshka', 'mcpServers']) {
+		assert.equal(
+			text.includes(bloat),
+			false,
+			`Pure Hermes Settings must not include legacy Node MCP bloat: ${bloat}`,
+		);
+	}
+
+	// Clicking a framework chip jumps to the right dock filtered by that framework
+	let jumped = null;
+	const unsub = subscribeDockSearchIntent((intent) => {
+		jumped = intent;
+	});
+	const fmClick = clicks.find((c) =>
+		collectTextAndClicks(c.node).includes('FoundationModels'),
+	);
+	assert.ok(fmClick, 'Must render clickable FoundationModels framework chip');
+	fmClick.fn();
+	assert.deepEqual(jumped, { framework: 'FoundationModels', query: '' });
+
+	unsub();
+	clearSidePaneTabListeners();
+});
+
+test('Pure Hermes Settings: AppleDocsSemanticPage and registerContributions wire cleanly', async () => {
 	const { AppleDocsSemanticPage } =
 		await import('../../desktop/src/views/settings/AppleDocsSemanticPage.js');
-
-	const mockCtx = {
-		storage: { get: () => null, set: () => {} },
-	};
-
-	const standalone = AppleDocsSemanticPage({ ctx: mockCtx, inSettings: false });
-	assert.ok(standalone, 'Standalone page must render');
-	assert.equal(standalone.type, 'div');
-
-	const inSettings = AppleDocsSemanticPage({ ctx: mockCtx, inSettings: true });
-	assert.ok(inSettings, 'Settings page must render');
-	assert.equal(inSettings.type, 'div');
-});
-
-test('Semantic Config: contributions registration and settings page hooks', async () => {
-	const { SEMANTIC_ROUTE } =
-		await import('../../desktop/src/data/constants.js');
 	const { buildContributions, registerContributions } =
 		await import('../../desktop/src/contributions/register.js');
 
+	const pageInSettings = AppleDocsSemanticPage({ ctx: {}, inSettings: true });
+	assert.ok(collectTextAndClicks(pageInSettings).includes('118,255'));
+
+	const pageStandalone = AppleDocsSemanticPage({ ctx: {}, inSettings: false });
+	assert.ok(collectTextAndClicks(pageStandalone).includes('118,255'));
+
+	let settingsPage = null;
 	const sink = [];
-	let settingsRegistered = null;
-
-	const mockCtx = {
-		registerSettingsPage: (page) => {
-			settingsRegistered = page;
-			return () => {};
+	const dispose = registerContributions(
+		{
+			registerSettingsPage: (p) => {
+				settingsPage = p;
+				return () => {};
+			},
+			registerMany: (list) => {
+				sink.push(...list);
+				return () => {};
+			},
 		},
-		registerMany: (entries) => {
-			sink.push(...entries);
-			return () => {};
-		},
-		register: (entry) => {
-			sink.push(entry);
-			return () => {};
-		},
-	};
-
-	const entries = buildContributions(mockCtx);
-	const dispose = registerContributions(mockCtx, entries);
-
-	assert.ok(
-		settingsRegistered,
-		'registerSettingsPage must be called when present',
-	);
-	assert.equal(settingsRegistered.id, 'semantic-search');
-	assert.equal(settingsRegistered.title, 'Apple Docs: Semantic Search');
-	assert.equal(
-		sink.some((c) => c.id === 'semantic-settings'),
-		false,
-		'fallback SETTINGS_PLUGINS_AREA entry must not duplicate registerSettingsPage',
+		buildContributions({
+			registerSettingsPage: () => () => {},
+		}),
 	);
 
-	// Legacy host without registerSettingsPage falls back cleanly to SETTINGS_PLUGINS_AREA
-	const legacySink = [];
-	const legacyCtx = {
-		registerMany: (list) => {
-			legacySink.push(...list);
-			return () => {};
-		},
-	};
-	registerContributions(legacyCtx, buildContributions(legacyCtx));
-	assert.ok(
-		legacySink.some((c) => c.id === 'semantic-settings'),
-		'legacy host without registerSettingsPage must register fallback semantic-settings',
-	);
-
-	const route = sink.find((c) => c.id === 'semantic-route');
-	assert.equal(
-		route,
-		undefined,
-		'standalone semantic-route must not paint over chat; settings lives in Settings -> Plugins',
-	);
-	assert.equal(
-		SEMANTIC_ROUTE,
-		'/settings?tab=plugins&plugin=apple-doc-plugin&ppage=semantic-search',
-	);
-
-	const palette = sink.find((c) => c.id === 'palette-semantic-config');
-	assert.ok(palette, 'palette-semantic-config must be registered');
-
+	assert.ok(settingsPage);
+	assert.equal(settingsPage.id, 'semantic-search');
+	assert.equal(settingsPage.title, 'Apple Docs');
 	assert.equal(typeof dispose, 'function');
+	dispose();
 });

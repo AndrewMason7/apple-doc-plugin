@@ -116,6 +116,7 @@ test('desktop/plugin.js registers valid HermesPlugin contributions and scoped pa
 				},
 			},
 			Input: noop,
+			Kbd: noop,
 			PALETTE_AREA: 'palette',
 			PANES_AREA: 'panes',
 			ROUTES_AREA: 'routes',
@@ -199,6 +200,7 @@ test('desktop/plugin.js registers valid HermesPlugin contributions and scoped pa
 			},
 		},
 		Input: () => null,
+		Kbd: () => null,
 		PALETTE_AREA: 'palette',
 		PANES_AREA: 'panes',
 		ROUTES_AREA: 'routes',
@@ -314,9 +316,9 @@ test('desktop/plugin.js registers valid HermesPlugin contributions and scoped pa
 	const inspectorText = JSON.stringify(inspectorTree);
 	assert.equal(inspectorText.includes('Rosetta'), false);
 	assert.equal(
-		inspectorText.includes('Xcode Errors'),
+		inspectorText.includes('Diagnose'),
 		true,
-		'Unified side pane must expose Xcode Errors tab inside the single dock pane',
+		'Unified side pane must expose Diagnose mode inside the single dock pane',
 	);
 	assert.equal(
 		inspectorText.includes('NavigationSplitView'),

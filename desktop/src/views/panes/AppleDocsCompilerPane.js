@@ -1,15 +1,24 @@
+/**
+ * Apple Developer Documentation — Paste-First Auto-Diagnosing Xcode Error View
+ *
+ * Starts clean and empty; auto-diagnoses Swift / Xcode compiler output within
+ * ~150ms of pasting or typing with zero manual submit button.
+ */
+
 import { useMemo, useState } from 'react';
 import {
-	Badge,
 	Button,
+	CopyButton,
+	Kbd,
 	ScrollArea,
 	Textarea,
-	useMutation,
 	usePluginI18n,
+	useQuery,
 } from '@hermes/plugin-sdk';
 import { jsx, jsxs } from 'react/jsx-runtime';
 import { PLUGIN_ID } from '../../data/constants.js';
 import { COMPILER_PRESETS } from '../../data/fallbacks.js';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue.js';
 import {
 	localDiagnoseFallback,
 	runPluginDiagnose,
@@ -18,287 +27,198 @@ import {
 	extractBareSymbolName,
 	formatAppleRef,
 	insertIntoChatComposer,
+	safeHaptic,
 } from '../../services/host-bridge.js';
 
-export function CompactCompilerLab({
-	ctx,
-	rows = 4,
-	mode = 'compact',
-	onInspectFinding = null,
-}) {
-	const t = usePluginI18n(PLUGIN_ID);
-	const [compilerLog, setCompilerLog] = useState(COMPILER_PRESETS[0].log);
-	const [latestResult, setLatestResult] = useState(null);
-	const [reqTracker] = useState(() => ({ seq: 0 }));
+const SAMPLE_PILLS = [
+	{ label: 'SwiftUI', index: 0 },
+	{ label: 'Combine', index: 1 },
+	{ label: 'Sheets', index: 2 },
+];
 
-	const diagnoseMutation = useMutation({
-		mutationFn: async ({ textToAnalyze, seq }) => {
-			const res = await runPluginDiagnose(ctx, textToAnalyze);
-			if (seq === reqTracker.seq && res?.result) {
-				setLatestResult(res.result);
-			}
-			return res;
-		},
+export function CompactCompilerLab({ ctx, rows = 4, onInspectFinding = null }) {
+	const t = usePluginI18n(PLUGIN_ID);
+	const [compilerLog, setCompilerLog] = useState('');
+	const debouncedLog = useDebouncedValue(compilerLog, 150, ctx);
+	const trimmedLog = debouncedLog.trim();
+	const hasInput = Boolean(compilerLog.trim());
+
+	const diagnoseQuery = useQuery({
+		queryKey: [PLUGIN_ID, 'diagnose', trimmedLog],
+		queryFn: ({ signal } = {}) =>
+			runPluginDiagnose(ctx, trimmedLog, { signal }),
+		enabled: Boolean(trimmedLog),
+		staleTime: 30_000,
 	});
 
-	const diagResult = useMemo(
-		() =>
-			latestResult ||
-			diagnoseMutation.data?.result ||
-			localDiagnoseFallback(COMPILER_PRESETS[0].log),
-		[latestResult, diagnoseMutation.data],
-	);
-	const diagnosing = diagnoseMutation.isPending;
-
-	const runCompilerDiagnosis = (text) => {
-		if (diagnosing) return;
-		const body = typeof text === 'string' && text ? text : compilerLog;
-		const seq = ++reqTracker.seq;
-		diagnoseMutation.mutate({ textToAnalyze: body, seq });
-	};
+	const diagResult = useMemo(() => {
+		if (!trimmedLog) return null;
+		if (diagnoseQuery.data?.result) return diagnoseQuery.data.result;
+		return localDiagnoseFallback(trimmedLog);
+	}, [trimmedLog, diagnoseQuery.data]);
 
 	const findings =
 		diagResult && Array.isArray(diagResult.findings) ? diagResult.findings : [];
 
-	if (mode === 'studio') {
-		return jsxs('div', {
-			className: 'flex flex-col gap-4',
-			children: [
-				jsxs('div', {
-					className: 'flex items-center justify-between gap-3 flex-wrap',
-					children: [
-						jsxs('div', {
-							children: [
-								jsx('h2', {
-									className: 'text-sm font-semibold text-(--ui-text-primary)',
-									children:
-										'Automatic Swift & Xcode Compiler Grounding Hook (`transform_terminal_output`)',
-								}),
-								jsx('p', {
-									className: 'text-xs text-(--ui-text-tertiary)',
-									children:
-										'Whenever Hermes runs a failing `swift build`, `swift test`, `swiftc`, or `xcodebuild` command, our lifecycle hook extracts deprecated/missing APIs and injects verified DocC replacements in <4ms.',
-								}),
-							],
-						}),
-						jsxs('div', {
-							className: 'flex items-center gap-1.5 flex-wrap',
-							children: COMPILER_PRESETS.map((preset) =>
-								jsx(
-									Button,
-									{
-										size: 'sm',
-										variant: 'ghost',
-										disabled: diagnosing,
-										onClick: () => {
-											setCompilerLog(preset.log);
-											runCompilerDiagnosis(preset.log);
-										},
-										children: preset.label,
-									},
-									preset.id,
-								),
-							),
-						}),
-					],
-				}),
-				jsxs('div', {
-					className: 'flex flex-col gap-2',
-					children: [
-						jsx(Textarea, {
-							rows,
-							value: compilerLog,
-							onChange: (e) => setCompilerLog(e.target.value),
-							className: 'font-mono text-xs',
-							placeholder: t('compilerPlaceholder'),
-						}),
-						jsxs('div', {
-							className: 'flex items-center justify-between',
-							children: [
-								jsx('span', {
-									className: 'text-[11px] text-(--ui-text-tertiary) font-mono',
-									children: `Analyzed in ${diagResult.latencyMs ?? 1.8} ms · ${findings.length} DocC replacement(s) grounded`,
-								}),
-								jsx(Button, {
-									size: 'sm',
-									variant: 'secondary',
-									disabled: diagnosing,
-									onClick: () => runCompilerDiagnosis(compilerLog),
-									children: diagnosing
-										? 'Analyzing…'
-										: 'Ground Compiler Output',
-								}),
-							],
-						}),
-					],
-				}),
-				jsxs('div', {
-					className: 'flex flex-col gap-3',
-					children: findings.length
-						? findings.map((f, idx) => {
-								const replacementText = f.replacement || f.suggestion || '';
-								const reasonText = f.reason || f.issue || '';
-								return jsxs(
-									'div',
-									{
-										className:
-											'rounded-xl border border-(--ui-stroke-secondary) bg-(--ui-bg-input)/30 p-4 flex flex-col gap-2',
-										children: [
-											jsxs('div', {
+	return jsxs('div', {
+		className: 'flex-1 min-h-0 flex flex-col gap-2.5',
+		children: [
+			jsxs('div', {
+				className: 'flex items-center justify-between px-1 shrink-0',
+				children: [
+					jsx('span', {
+						className:
+							'text-[10px] font-medium uppercase tracking-wider text-(--ui-text-tertiary)',
+						children: hasInput
+							? !trimmedLog || diagnoseQuery.isFetching
+								? t('diagnosing')
+								: `${findings.length} migration${findings.length === 1 ? '' : 's'} · ${diagResult?.latencyMs ?? 1.4} ms`
+							: 'Paste Build Output',
+					}),
+					hasInput
+						? jsx('button', {
+								type: 'button',
+								onClick: () => {
+									safeHaptic('tap');
+									setCompilerLog('');
+								},
+								className:
+									'text-[10px] text-(--ui-text-tertiary) hover:text-(--ui-text-primary) transition-colors cursor-pointer bg-transparent border-0 p-0',
+								children: 'Clear',
+							})
+						: jsxs('span', {
+								className:
+									'inline-flex items-center gap-1 text-[10px] text-(--ui-text-tertiary)',
+								children: ['Paste ', jsx(Kbd, { children: '⌘V' })],
+							}),
+				],
+			}),
+
+			jsx(Textarea, {
+				value: compilerLog,
+				onChange: (e) =>
+					setCompilerLog(typeof e === 'string' ? e : (e?.target?.value ?? '')),
+				rows,
+				className:
+					'font-mono text-[11px] shrink-0 bg-(--ui-bg-input)/40 border-0 focus-visible:ring-1',
+				placeholder: t('compilerPlaceholder'),
+			}),
+
+			!hasInput
+				? jsxs('div', {
+						className: 'flex flex-col gap-2 pt-1 px-1',
+						children: [
+							jsxs('div', {
+								className: 'flex items-center gap-1.5 flex-wrap',
+								children: [
+									jsx('span', {
+										className: 'text-[10px] text-(--ui-text-tertiary) mr-0.5',
+										children: 'Try sample:',
+									}),
+									...SAMPLE_PILLS.map((pill) => {
+										const preset = COMPILER_PRESETS[pill.index];
+										if (!preset) return null;
+										return jsx(
+											'button',
+											{
+												type: 'button',
+												onClick: () => {
+													safeHaptic('tap');
+													setCompilerLog(preset.log);
+												},
 												className:
-													'flex items-center justify-between gap-2 flex-wrap',
+													'rounded-full px-2.5 py-0.5 text-[10.5px] bg-(--ui-bg-input)/45 text-(--ui-text-secondary) hover:text-(--ui-text-primary) hover:bg-(--ui-control-hover-background)/70 transition-colors cursor-pointer border-0',
+												children: pill.label,
+											},
+											pill.label,
+										);
+									}),
+								],
+							}),
+							jsx('p', {
+								className:
+									'text-[11px] leading-relaxed text-(--ui-text-tertiary)',
+								children:
+									'Hermes also runs this hook automatically in the background whenever swift build or xcodebuild fails in chat.',
+							}),
+						],
+					})
+				: jsx(ScrollArea, {
+						className: 'flex-1 min-h-0',
+						children: jsxs('div', {
+							className: 'flex flex-col gap-2 pr-1 pb-3',
+							children: findings.length
+								? findings.map((f, idx) => {
+										const replacementText = f.replacement || f.suggestion || '';
+										const reasonText = f.reason || f.issue || '';
+										const cleanInsertToken =
+											extractBareSymbolName(replacementText);
+										const refToken = cleanInsertToken
+											? formatAppleRef(f.framework, cleanInsertToken)
+											: '';
+										return jsxs(
+											'div',
+											{
+												className:
+													'rounded-xl bg-(--ui-bg-input)/35 px-3 py-2.5 flex flex-col gap-1.5',
 												children: [
 													jsxs('div', {
-														className: 'flex items-center gap-2',
+														className:
+															'flex items-center justify-between gap-2 flex-wrap',
 														children: [
+															jsxs('div', {
+																className:
+																	'flex items-center gap-1.5 min-w-0 flex-wrap',
+																children: [
+																	jsx('span', {
+																		className:
+																			'font-mono text-[11px] line-through text-(--ui-text-tertiary)',
+																		children: f.symbol,
+																	}),
+																	replacementText
+																		? jsx('span', {
+																				className:
+																					'font-mono text-[11px] font-semibold text-(--ui-accent)',
+																				children: `→ ${replacementText}`,
+																			})
+																		: null,
+																],
+															}),
 															jsx('span', {
 																className:
-																	'font-mono text-xs line-through text-(--ui-text-tertiary)',
-																children: f.symbol,
-															}),
-															jsx('span', {
-																className: 'text-xs text-(--ui-text-tertiary)',
-																children: '→',
-															}),
-															jsx('span', {
-																className:
-																	'font-mono text-xs font-semibold text-(--ui-accent)',
-																children: replacementText,
-															}),
-															jsx(Badge, {
-																variant: 'muted',
+																	'text-[10px] text-(--ui-text-tertiary) shrink-0',
 																children: f.framework,
 															}),
 														],
 													}),
-													typeof onInspectFinding === 'function'
-														? jsx(Button, {
-																size: 'sm',
-																variant: 'ghost',
-																onClick: () =>
-																	onInspectFinding({
-																		query:
-																			extractBareSymbolName(replacementText),
-																		framework: f.framework,
-																	}),
-																children: `Inspect ${f.docPath || replacementText}`,
+													reasonText
+														? jsx('p', {
+																className:
+																	'text-[11px] leading-snug text-(--ui-text-secondary) break-words whitespace-normal',
+																children: reasonText,
 															})
 														: null,
-												],
-											}),
-											reasonText
-												? jsx('p', {
-														className: 'text-xs text-(--ui-text-secondary)',
-														children: reasonText,
-													})
-												: null,
-											f.fixSnippet
-												? jsx('pre', {
+													f.fixSnippet
+														? jsxs('div', {
+																className: 'flex flex-col gap-1 pt-0.5',
+																children: [
+																	jsx('pre', {
+																		className:
+																			'rounded-lg bg-(--ui-bg-input)/55 p-2 text-[10px] font-mono text-(--ui-text-primary) whitespace-pre-wrap break-words overflow-x-auto',
+																		children: f.fixSnippet,
+																	}),
+																],
+															})
+														: null,
+													jsxs('div', {
 														className:
-															'rounded-lg border border-(--ui-stroke-secondary) bg-(--ui-bg-input)/50 p-2.5 text-[11px] font-mono text-(--ui-text-primary) overflow-x-auto',
-														children: f.fixSnippet,
-													})
-												: null,
-										],
-									},
-									f.symbol || `finding-${idx}`,
-								);
-							})
-						: jsx('p', {
-								className: 'text-xs text-(--ui-text-tertiary)',
-								children: t('noDeprecated'),
-							}),
-				}),
-			],
-		});
-	}
-
-	return jsxs('div', {
-		className: 'flex-1 min-h-0 flex flex-col gap-2',
-		children: [
-			jsxs('div', {
-				className: 'flex items-center gap-1 flex-wrap shrink-0',
-				children: COMPILER_PRESETS.map((preset) =>
-					jsx(
-						Button,
-						{
-							size: 'xs',
-							variant: 'outline',
-							disabled: diagnosing,
-							onClick: () => {
-								setCompilerLog(preset.log);
-								runCompilerDiagnosis(preset.log);
-							},
-							className: 'font-mono text-[10px] max-w-[150px] truncate',
-							children: preset.label,
-						},
-						preset.label,
-					),
-				),
-			}),
-			jsx(Textarea, {
-				value: compilerLog,
-				onChange: (e) => setCompilerLog(e.target.value),
-				rows,
-				className: 'font-mono text-[10px] shrink-0',
-				placeholder: t('compilerPlaceholder'),
-			}),
-			jsx(Button, {
-				size: 'xs',
-				variant: 'secondary',
-				disabled: diagnosing,
-				onClick: () => runCompilerDiagnosis(compilerLog),
-				children: diagnosing ? t('diagnosing') : t('diagnoseBtn'),
-			}),
-			jsx(ScrollArea, {
-				className: 'flex-1 min-h-0',
-				children: jsxs('div', {
-					className: 'flex flex-col gap-1.5 pr-1',
-					children: findings.length
-						? findings.map((f, idx) => {
-								const replacementText = f.replacement || f.suggestion || '';
-								const reasonText = f.reason || f.issue || '';
-								const cleanInsertToken = extractBareSymbolName(replacementText);
-								return jsxs(
-									'div',
-									{
-										className:
-											'rounded-lg border border-(--ui-stroke-secondary) p-2 flex flex-col gap-1 bg-(--ui-bg-secondary)/30',
-										children: [
-											jsxs('div', {
-												className: 'flex items-center justify-between gap-1.5',
-												children: [
-													jsx('span', {
-														className:
-															'font-mono text-[10px] font-semibold text-(--ui-accent) truncate',
-														children: f.symbol,
-													}),
-													jsx(Badge, {
-														variant: 'muted',
-														className: 'text-[9px] shrink-0',
-														children: f.framework,
-													}),
-												],
-											}),
-											reasonText
-												? jsx('p', {
-														className:
-															'text-[10px] text-(--ui-text-tertiary) break-words whitespace-normal',
-														children: reasonText,
-													})
-												: null,
-											replacementText
-												? jsxs('div', {
-														className:
-															'flex items-center justify-between gap-1 pt-1 border-t border-(--ui-stroke-secondary)/40',
+															'flex items-center justify-between gap-1 pt-0.5',
 														children: [
-															jsx('span', {
-																className:
-																	'text-[10px] font-mono text-(--ui-text-primary) truncate',
-																children: `→ ${replacementText}`,
-															}),
+															f.fixSnippet
+																? jsx(CopyButton, { text: f.fixSnippet })
+																: jsx('span', {}),
 															jsxs('div', {
-																className: 'flex items-center gap-1 shrink-0',
+																className: 'flex items-center gap-1',
 																children: [
 																	typeof onInspectFinding === 'function' &&
 																	cleanInsertToken
@@ -313,45 +233,37 @@ export function CompactCompilerLab({
 																				children: 'Docs →',
 																			})
 																		: null,
-																	cleanInsertToken
+																	refToken
 																		? jsx(Button, {
 																				size: 'xs',
 																				variant: 'ghost',
 																				onClick: () =>
 																					insertIntoChatComposer(
 																						ctx,
-																						formatAppleRef(
-																							f.framework,
-																							cleanInsertToken,
-																						),
+																						refToken,
 																						false,
 																					),
-																				children: 'Insert @apple:',
+																				children: '@apple:',
 																			})
 																		: null,
 																],
 															}),
 														],
-													})
-												: null,
-											f.fixSnippet
-												? jsx('pre', {
-														className:
-															'rounded bg-(--ui-bg-input)/50 p-1.5 text-[9px] font-mono text-(--ui-text-secondary) whitespace-pre-wrap break-words overflow-x-auto',
-														children: f.fixSnippet,
-													})
-												: null,
-										],
-									},
-									`finding-${idx}`,
-								);
-							})
-						: jsx('p', {
-								className: 'text-[10px] text-(--ui-text-tertiary) p-2',
-								children: t('noDeprecated'),
-							}),
-				}),
-			}),
+													}),
+												],
+											},
+											f.symbol || `finding-${idx}`,
+										);
+									})
+								: trimmedLog
+									? jsx('p', {
+											className:
+												'text-[11px] text-(--ui-text-tertiary) px-1 py-2',
+											children: t('noDeprecated'),
+										})
+									: null,
+						}),
+					}),
 		],
 	});
 }
