@@ -44,6 +44,7 @@ import {
 	getSidePaneTab,
 	insertIntoChatComposer,
 	isSafeAppleDocPath,
+	safeClosePane,
 	safeHaptic,
 	safeNavigate,
 	safeOpenExternal,
@@ -247,6 +248,21 @@ export function AppleDocsSidePane({ ctx }) {
 									},
 									children: jsx(Codicon, {
 										name: 'gear',
+										style: { fontSize: '12px' },
+									}),
+								}),
+							}),
+							jsx(Tip, {
+								label: 'Close Apple Docs Dock',
+								children: jsx(Button, {
+									size: 'xs',
+									variant: 'ghost',
+									onClick: () => {
+										safeHaptic('tap');
+										safeClosePane('inspector-pane');
+									},
+									children: jsx(Codicon, {
+										name: 'close',
 										style: { fontSize: '12px' },
 									}),
 								}),

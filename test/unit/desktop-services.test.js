@@ -65,3 +65,35 @@ test('isOverlayHashRoute detects Settings and overlay routes and leaves chat rou
 	assert.equal(isOverlayHashRoute('#/chat/session-123'), false);
 	assert.equal(isOverlayHashRoute(''), false);
 });
+
+test('registerPaneController wires safeClosePane and safeOpenPane lifecycle cleanly', async () => {
+	const {
+		registerPaneController,
+		safeClosePane,
+		safeOpenPane,
+		clearSidePaneTabListeners,
+	} = await import('../../desktop/src/services/host-bridge.js');
+
+	assert.equal(typeof registerPaneController, 'function');
+	assert.equal(typeof safeClosePane, 'function');
+
+	let openCalls = 0;
+	let closeCalls = 0;
+	registerPaneController('inspector-pane', {
+		open: () => {
+			openCalls += 1;
+		},
+		close: () => {
+			closeCalls += 1;
+		},
+	});
+
+	assert.equal(safeClosePane('inspector-pane'), true);
+	assert.equal(closeCalls, 1);
+
+	assert.equal(safeOpenPane('inspector-pane'), true);
+	assert.equal(openCalls, 1);
+
+	clearSidePaneTabListeners();
+	assert.equal(safeClosePane('inspector-pane'), false);
+});

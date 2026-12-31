@@ -183,3 +183,31 @@ test('resolveDockSearchMode switches between semantic and lexical based on dockP
 	assert.equal(resolveDockSearchMode({}), 'semantic');
 	assert.equal(resolveDockSearchMode(null), 'semantic');
 });
+
+test('AppleDocsSidePane renders a Close Dock button in the top header', async () => {
+	const { AppleDocsSidePane } =
+		await import('../../desktop/src/views/panes/AppleDocsSidePane.js');
+
+	function findTipLabels(node, out = [], depth = 0) {
+		if (!node || typeof node !== 'object' || depth > 25) return out;
+		if (typeof node.props?.label === 'string') out.push(node.props.label);
+		if (typeof node.type === 'function') {
+			const rendered = node.type(node.props || {});
+			if (rendered) findTipLabels(rendered, out, depth + 1);
+		}
+		const ch = node.props?.children;
+		if (Array.isArray(ch)) {
+			for (const item of ch) findTipLabels(item, out, depth + 1);
+		} else if (ch && typeof ch === 'object') {
+			findTipLabels(ch, out, depth + 1);
+		}
+		return out;
+	}
+
+	const tree = AppleDocsSidePane({ ctx: {} });
+	const tips = findTipLabels(tree);
+	assert.ok(
+		tips.some((l) => /close.*dock/i.test(l)),
+		`Expected a Close Dock button tip in header, got: ${JSON.stringify(tips)}`,
+	);
+});

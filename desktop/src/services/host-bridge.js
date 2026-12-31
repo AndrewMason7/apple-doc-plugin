@@ -38,9 +38,45 @@ export function isOverlayHashRoute(rawHash) {
 	);
 }
 
+const paneControllers = new Map();
+
+export function registerPaneController(paneId, controller) {
+	if (!paneId || !controller || typeof controller !== 'object') return () => {};
+	const bareId = paneId.includes(':')
+		? paneId.split(':').slice(1).join(':')
+		: paneId;
+	paneControllers.set(bareId, controller);
+	return () => {
+		if (paneControllers.get(bareId) === controller) {
+			paneControllers.delete(bareId);
+		}
+	};
+}
+
+export function safeClosePane(paneId = 'inspector-pane') {
+	try {
+		const bareId = paneId.includes(':')
+			? paneId.split(':').slice(1).join(':')
+			: paneId;
+		const controller = paneControllers.get(bareId);
+		if (controller && typeof controller.close === 'function') {
+			controller.close();
+			return true;
+		}
+	} catch {}
+	return false;
+}
+
 export function safeOpenPane(paneId = 'inspector-pane', options = {}) {
 	try {
+		const bareId = paneId.includes(':')
+			? paneId.split(':').slice(1).join(':')
+			: paneId;
 		const scopedId = paneId.includes(':') ? paneId : `${PLUGIN_ID}:${paneId}`;
+		const controller = paneControllers.get(bareId);
+		if (controller && typeof controller.open === 'function') {
+			controller.open();
+		}
 		const currentHash =
 			typeof window !== 'undefined' && window?.location?.hash
 				? window.location.hash
@@ -140,6 +176,7 @@ export function subscribeDockSearchIntent(listener) {
 export function clearSidePaneTabListeners() {
 	sidePaneTabListeners.clear();
 	dockSearchIntentListeners.clear();
+	paneControllers.clear();
 	pendingDockSearchIntent = null;
 	activeSidePaneTab = 'docs';
 }

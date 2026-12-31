@@ -17,6 +17,7 @@ import { AppleDocsStatusChip } from '../views/status/AppleDocsStatusChip.js';
 import { InlineAppleDocCard } from '../components/InlineAppleDocCard.js';
 import {
 	clearSidePaneTabListeners,
+	registerPaneController,
 	safeNavigate,
 	safeOpenPane,
 	sendDemoCommandInChat,
@@ -61,11 +62,63 @@ export function registerContributions(ctx, entries) {
 		? entries.filter((entry) => entry.id !== 'semantic-settings')
 		: entries;
 
+	const paneEntry = filteredEntries.find(
+		(entry) => entry.id === 'inspector-pane',
+	);
+	const remainingEntries = paneEntry
+		? filteredEntries.filter((entry) => entry.id !== 'inspector-pane')
+		: filteredEntries;
+
+	const mountPaneEntry = (entry) => {
+		if (typeof ctx?.register === 'function') {
+			return ctx.register(entry);
+		}
+		if (typeof ctx?.registerMany === 'function') {
+			return ctx.registerMany([entry]);
+		}
+		return null;
+	};
+
+	if (paneEntry) {
+		let activePaneDisposer = null;
+		const openPane = () => {
+			if (activePaneDisposer) return;
+			try {
+				const d = mountPaneEntry(paneEntry);
+				activePaneDisposer = typeof d === 'function' ? d : () => {};
+			} catch (err) {
+				console.warn('[apple-doc-plugin] failed to open dock pane:', err);
+			}
+		};
+		const closePane = () => {
+			const d = activePaneDisposer;
+			activePaneDisposer = null;
+			if (typeof d === 'function') {
+				try {
+					d();
+				} catch (err) {
+					console.warn('[apple-doc-plugin] failed to close dock pane:', err);
+				}
+			}
+		};
+		openPane();
+		const unregisterController = registerPaneController('inspector-pane', {
+			open: openPane,
+			close: closePane,
+		});
+		disposers.push(() => {
+			unregisterController();
+			closePane();
+		});
+	}
+
 	if (typeof ctx?.registerMany === 'function') {
 		try {
-			const disposeMany = ctx.registerMany(filteredEntries);
-			if (typeof disposeMany === 'function') {
-				disposers.push(disposeMany);
+			if (remainingEntries.length > 0) {
+				const disposeMany = ctx.registerMany(remainingEntries);
+				if (typeof disposeMany === 'function') {
+					disposers.push(disposeMany);
+				}
 			}
 		} catch (err) {
 			runDisposers(disposers);
@@ -76,7 +129,7 @@ export function registerContributions(ctx, entries) {
 
 	if (typeof ctx?.register === 'function') {
 		try {
-			for (const entry of filteredEntries) {
+			for (const entry of remainingEntries) {
 				try {
 					const dispose = ctx.register(entry);
 					if (typeof dispose === 'function') disposers.push(dispose);
