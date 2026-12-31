@@ -1,5 +1,7 @@
 # Apple Developer Documentation Studio (`apple-doc-plugin`)
 
+![Apple Developer Documentation Studio Banner](https://raw.githubusercontent.com/AndrewMason7/apple-doc-plugin/34ae0a01e55e5a8ee4e31610303a459cf2328e32/assets/banner.jpg)
+
 **Offline-first Apple Developer Documentation suite for Hermes Agent: 118,255 Apple SDK symbols (iOS 27.4) across 49 frameworks, sub-5ms pure-Python SQLite FTS5 search, React/Web/Android-to-SwiftUI Idiom RRF, automatic `swift build` compiler diagnostic grounding hook, `@apple:` context references, and a native Hermes Desktop Studio.**
 
 Built on the official **Hermes Python SDK (`hermes_sdk`)** & **Hermes Desktop SDK (`@hermes/plugin-sdk`)** · Requires Hermes Agent `>=1.1.0` · macOS, Linux, and Windows · **Zero API keys, zero Node.js dependency, zero subprocesses, zero shipped binaries.**
