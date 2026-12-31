@@ -1,6 +1,6 @@
 # Apple Developer Documentation Studio (`apple-doc-plugin`)
 
-![Apple Developer Documentation Studio Banner](assets/banner.svg)
+![Hermes Apple Docs Studio Banner](assets/banner.jpg)
 
 **Offline-first Apple Developer Documentation suite for Hermes Agent: 118,255 Apple SDK symbols (iOS 27.4) across 49 frameworks, sub-5ms SQLite FTS5 search, React/Web/Android-to-SwiftUI Idiom RRF, automatic `swift build` compiler diagnostic grounding hook, `@apple:` context references, and a native Hermes Desktop Studio.**
 
@@ -76,6 +76,21 @@ Attach authoritative Apple documentation directly to any prompt:
 - `Build a 3-column macOS document browser using @apple:NavigationSplitView`
 - `Migrate this React component's @apple:useEffect and @apple:localStorage hooks to SwiftUI`
 - `Store credentials securely in the Keychain with @apple:Security/SecItemAdd`
+
+---
+
+## Install & Usage in Google Antigravity (`agy`)
+
+```bash
+agy plugin validate .
+agy plugin install .
+```
+
+Installing from the repository root activates the full native Antigravity v1 plugin bundle across Antigravity App, Antigravity CLI, and Antigravity IDE:
+
+- **Eager Hot-Path MCP Tools (`apple-doc-plugin_apple-docs`)**: `semantic_search`, `get_documentation`, and `search_symbols` load eagerly on Turn 1 while `discover_technologies`, `get_version`, and `index_info` remain lazy—plus MCP prompts (`scaffold-foundation-models`, `translate-idiom`, `scaffold-swiftdata`, `modernize-navigation`, `audit-deprecation`) and `apple-docs://status` / `apple-docs://frameworks` resources.
+- **Upgrade-Safe `${PLUGIN_DATA}` Persistence**: On first launch via `${PLUGIN_ROOT}/bin/launcher.cjs`, the 118,255-symbol corpus atomically materializes into `${PLUGIN_DATA}/apple-docs.runtime.db` (or `data/apple-docs.runtime.db` / `$XDG_CACHE_HOME/apple-docs/apple-docs.runtime.db` in standalone mode) so local vectors and optional `${PLUGIN_DATA}/.env` settings survive plugin updates.
+- **Bundled `apple-api-architect` Agent & Scoped Rules**: Adds the read-only `apple-api-architect` subagent (`agy --agent apple-api-architect`), a compact always-on `rules/AGENTS.md` tool router, and a glob-scoped `rules/swift-modernization.md` guardrail active only in Swift/Objective-C workspaces.
 
 ---
 
