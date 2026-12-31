@@ -31,6 +31,7 @@ export const QUICK_PILL_FRAMEWORKS = [
 export const DEFAULT_DOCK_PREFS = {
 	defaultPlatform: '',
 	liveEnrichment: true,
+	semanticSearch: true,
 	maxResults: 20,
 };
 

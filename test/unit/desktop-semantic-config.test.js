@@ -12,6 +12,7 @@ test('Dock Prefs: DEFAULT_DOCK_PREFS and filter constants', async () => {
 
 	assert.equal(DEFAULT_DOCK_PREFS.defaultPlatform, '');
 	assert.equal(DEFAULT_DOCK_PREFS.liveEnrichment, true);
+	assert.equal(DEFAULT_DOCK_PREFS.semanticSearch, true);
 	assert.equal(DEFAULT_DOCK_PREFS.maxResults, 20);
 	assert.deepEqual(QUICK_PILL_FRAMEWORKS, [
 		'',
@@ -48,6 +49,7 @@ test('Dock Prefs: load, save, reset, and sanitize corrupted ctx.storage', async 
 	assert.deepEqual(initial, {
 		defaultPlatform: '',
 		liveEnrichment: true,
+		semanticSearch: true,
 		maxResults: 20,
 	});
 
@@ -59,12 +61,14 @@ test('Dock Prefs: load, save, reset, and sanitize corrupted ctx.storage', async 
 	const saved = saveDockPrefs(mockCtx, {
 		defaultPlatform: 'iOS',
 		liveEnrichment: false,
+		semanticSearch: false,
 		maxResults: 50,
 		geminiApiKey: 'must-never-persist',
 	});
 	assert.equal(saved, true);
 	assert.equal(notified?.defaultPlatform, 'iOS');
 	assert.equal(notified?.liveEnrichment, false);
+	assert.equal(notified?.semanticSearch, false);
 	assert.equal(notified?.maxResults, 50);
 	assert.equal('geminiApiKey' in storageMap.get('dockPrefs'), false);
 
@@ -73,17 +77,20 @@ test('Dock Prefs: load, save, reset, and sanitize corrupted ctx.storage', async 
 	assert.deepEqual(loadDockPrefs(mockCtx), {
 		defaultPlatform: '',
 		liveEnrichment: true,
+		semanticSearch: true,
 		maxResults: 20,
 	});
 
 	storageMap.set('dockPrefs', {
 		defaultPlatform: 'EvilPlatform',
 		liveEnrichment: 'no',
+		semanticSearch: 'off',
 		maxResults: 999999,
 	});
 	const sanitized = loadDockPrefs(mockCtx);
 	assert.equal(sanitized.defaultPlatform, '');
 	assert.equal(sanitized.liveEnrichment, true);
+	assert.equal(sanitized.semanticSearch, true);
 	assert.equal(sanitized.maxResults, 50);
 
 	for (const badLimit of [null, '', false, []]) {
@@ -273,6 +280,10 @@ test('Pure Hermes Settings: AppleDocsSettingsView renders clean index health, do
 
 	assert.ok(text.includes('118,255'), 'Must display 118,255 symbol count');
 	assert.ok(text.includes('49'), 'Must display 49 framework count');
+	assert.ok(
+		text.includes('Enable Semantic Search'),
+		'Must expose an explicit Semantic Search on/off Switch in Settings',
+	);
 	assert.ok(
 		text.includes('Download 768-d Vectors'),
 		'Must expose 1-click GitHub Release 768-d vector hydration button in Settings',

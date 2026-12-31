@@ -172,3 +172,14 @@ test('resolveGeminiKeyStatus distinguishes detected, missing, stale backend, and
 	assert.equal(offline.state, 'offline');
 	assert.equal(offline.hasGeminiKey, false);
 });
+
+test('resolveDockSearchMode switches between semantic and lexical based on dockPrefs.semanticSearch', async () => {
+	const { resolveDockSearchMode } =
+		await import('../../desktop/src/views/panes/AppleDocsSidePane.js');
+
+	assert.equal(typeof resolveDockSearchMode, 'function');
+	assert.equal(resolveDockSearchMode({ semanticSearch: true }), 'semantic');
+	assert.equal(resolveDockSearchMode({ semanticSearch: false }), 'lexical');
+	assert.equal(resolveDockSearchMode({}), 'semantic');
+	assert.equal(resolveDockSearchMode(null), 'semantic');
+});

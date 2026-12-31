@@ -32,6 +32,10 @@ function sanitizeDockPrefs(raw) {
 		typeof raw.liveEnrichment === 'boolean'
 			? raw.liveEnrichment
 			: DEFAULT_DOCK_PREFS.liveEnrichment;
+	const semanticSearch =
+		typeof raw.semanticSearch === 'boolean'
+			? raw.semanticSearch
+			: DEFAULT_DOCK_PREFS.semanticSearch;
 	const rawLimit =
 		typeof raw.maxResults === 'number'
 			? raw.maxResults
@@ -45,6 +49,7 @@ function sanitizeDockPrefs(raw) {
 	return {
 		defaultPlatform,
 		liveEnrichment,
+		semanticSearch,
 		maxResults,
 	};
 }

@@ -82,6 +82,7 @@ const QUICK_PILL_FRAMEWORKS = [
 const DEFAULT_DOCK_PREFS = {
 	defaultPlatform: '',
 	liveEnrichment: true,
+	semanticSearch: true,
 	maxResults: 20,
 };
 
@@ -1104,6 +1105,10 @@ function sanitizeDockPrefs(raw) {
 		typeof raw.liveEnrichment === 'boolean'
 			? raw.liveEnrichment
 			: DEFAULT_DOCK_PREFS.liveEnrichment;
+	const semanticSearch =
+		typeof raw.semanticSearch === 'boolean'
+			? raw.semanticSearch
+			: DEFAULT_DOCK_PREFS.semanticSearch;
 	const rawLimit =
 		typeof raw.maxResults === 'number'
 			? raw.maxResults
@@ -1117,6 +1122,7 @@ function sanitizeDockPrefs(raw) {
 	return {
 		defaultPlatform,
 		liveEnrichment,
+		semanticSearch,
 		maxResults,
 	};
 }
@@ -2123,7 +2129,8 @@ function AppleDocsSettingsView({ ctx }) {
 	const symbolCount = activeStats.symbolCount || FALLBACK_STATS.symbolCount;
 	const frameworkCount =
 		activeStats.frameworkCount || FALLBACK_STATS.frameworkCount;
-	const isVectorActive = semanticCount > 0 && hasGeminiKey;
+	const semanticEnabled = prefs.semanticSearch !== false;
+	const isVectorActive = semanticEnabled && semanticCount > 0 && hasGeminiKey;
 	const latencyLabel = isVectorActive
 		? '768-d RRF'
 		: typeof activeStats.latencyMs === 'number' && activeStats.latencyMs > 0
@@ -2247,7 +2254,11 @@ function AppleDocsSettingsView({ ctx }) {
 					}),
 					jsx(StatTile, {
 						value: latencyLabel,
-						label: isVectorActive ? 'Gemini Embedding 2' : 'FTS5 + Idiom RRF',
+						label: !semanticEnabled
+							? 'FTS5 Lexical'
+							: isVectorActive
+								? 'Gemini Embedding 2'
+								: 'FTS5 + Idiom RRF',
 					}),
 				],
 			}),
@@ -2268,6 +2279,32 @@ function AppleDocsSettingsView({ ctx }) {
 						className:
 							'rounded-2xl bg-(--ui-bg-input)/25 px-4 py-3.5 flex flex-col gap-3',
 						children: [
+							jsxs('div', {
+								className: 'flex items-center justify-between gap-4',
+								children: [
+									jsxs('div', {
+										className: 'flex flex-col gap-0.5 min-w-0',
+										children: [
+											jsx('span', {
+												className:
+													'text-xs font-medium text-(--ui-text-primary)',
+												children: 'Enable Semantic Search',
+											}),
+											jsx('span', {
+												className: 'text-[11px] text-(--ui-text-tertiary)',
+												children: semanticEnabled
+													? 'Fuses 768-d Gemini Embedding 2 vectors + Cross-Framework Idiom RRF with FTS5.'
+													: 'Lexical FTS5 keyword search only (instant <5 ms, zero Gemini API calls).',
+											}),
+										],
+									}),
+									jsx(Switch, {
+										checked: semanticEnabled,
+										onCheckedChange: (checked) =>
+											updatePref('semanticSearch', Boolean(checked)),
+									}),
+								],
+							}),
 							jsxs('div', {
 								className: 'flex items-center justify-between gap-3 flex-wrap',
 								children: [
@@ -2903,6 +2940,12 @@ const MORE_FRAMEWORKS = FALLBACK_STATS.frameworks
 	.filter((name) => !PINNED_SET.has(name))
 	.sort((a, b) => a.localeCompare(b));
 
+function resolveDockSearchMode(dockPrefs) {
+	return dockPrefs && dockPrefs.semanticSearch === false
+		? 'lexical'
+		: 'semantic';
+}
+
 function AppleDocsSidePane({ ctx }) {
 	const [activeTab, setActiveTab] = useState(() => getSidePaneTab());
 	const [q, setQ] = useState('');
@@ -2968,6 +3011,7 @@ function AppleDocsSidePane({ ctx }) {
 	const hasQuery = Boolean(targetQ || framework);
 	const resultLimit = dockPrefs.maxResults || 20;
 	const activePlatform = dockPrefs.defaultPlatform || '';
+	const searchMode = resolveDockSearchMode(dockPrefs);
 	const isMoreFramework = Boolean(framework && !PINNED_SET.has(framework));
 
 	const searchQuery = useQuery({
@@ -2977,6 +3021,7 @@ function AppleDocsSidePane({ ctx }) {
 			targetQ,
 			framework,
 			activePlatform,
+			searchMode,
 			resultLimit,
 		],
 		queryFn: ({ signal } = {}) =>
@@ -2984,7 +3029,7 @@ function AppleDocsSidePane({ ctx }) {
 				q: targetQ,
 				framework,
 				platform: activePlatform,
-				mode: 'semantic',
+				mode: searchMode,
 				limit: resultLimit,
 				signal,
 			}),

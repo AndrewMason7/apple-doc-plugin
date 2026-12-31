@@ -58,6 +58,12 @@ const MORE_FRAMEWORKS = FALLBACK_STATS.frameworks
 	.filter((name) => !PINNED_SET.has(name))
 	.sort((a, b) => a.localeCompare(b));
 
+export function resolveDockSearchMode(dockPrefs) {
+	return dockPrefs && dockPrefs.semanticSearch === false
+		? 'lexical'
+		: 'semantic';
+}
+
 export function AppleDocsSidePane({ ctx }) {
 	const [activeTab, setActiveTab] = useState(() => getSidePaneTab());
 	const [q, setQ] = useState('');
@@ -123,6 +129,7 @@ export function AppleDocsSidePane({ ctx }) {
 	const hasQuery = Boolean(targetQ || framework);
 	const resultLimit = dockPrefs.maxResults || 20;
 	const activePlatform = dockPrefs.defaultPlatform || '';
+	const searchMode = resolveDockSearchMode(dockPrefs);
 	const isMoreFramework = Boolean(framework && !PINNED_SET.has(framework));
 
 	const searchQuery = useQuery({
@@ -132,6 +139,7 @@ export function AppleDocsSidePane({ ctx }) {
 			targetQ,
 			framework,
 			activePlatform,
+			searchMode,
 			resultLimit,
 		],
 		queryFn: ({ signal } = {}) =>
@@ -139,7 +147,7 @@ export function AppleDocsSidePane({ ctx }) {
 				q: targetQ,
 				framework,
 				platform: activePlatform,
-				mode: 'semantic',
+				mode: searchMode,
 				limit: resultLimit,
 				signal,
 			}),
