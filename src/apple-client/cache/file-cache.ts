@@ -1,11 +1,51 @@
 import { promises as fs } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FrameworkData, SymbolData, Technology } from '../types/index.js';
+import { CacheError } from '../../server/errors.js';
 import { logger } from '../../server/logger.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+
+const MAX_FRAMEWORK_NAME_LENGTH = 128;
+const MAX_SYMBOL_PATH_LENGTH = 512;
+const RESERVED_CACHE_BASENAME = 'technologies';
+const RESERVED_CACHE_FILENAME = 'technologies.json';
+const FORBIDDEN_CACHE_CHARS_RE = /[\u0000-\u0020\u007f-\u009f\\?#%@]/;
+
+function assertValidCacheKey(
+	raw: string,
+	label: string,
+	options: { allowSlash: boolean; maxLength: number },
+): void {
+	if (
+		typeof raw !== 'string' ||
+		raw.length === 0 ||
+		raw.length > options.maxLength
+	) {
+		throw new CacheError(
+			`Invalid ${label}: must be a non-empty bounded string`,
+		);
+	}
+
+	if (FORBIDDEN_CACHE_CHARS_RE.test(raw) || raw.includes('..')) {
+		throw new CacheError(`Invalid ${label}: contains forbidden characters`);
+	}
+
+	if (!options.allowSlash && raw.includes('/')) {
+		throw new CacheError(`Invalid ${label}: path separators are not allowed`);
+	}
+
+	const segments = raw.split('/');
+	for (const segment of segments) {
+		if (!segment || segment.startsWith('.') || segment.endsWith('.')) {
+			throw new CacheError(
+				`Invalid ${label}: empty or dot-bounded path segments are not allowed`,
+			);
+		}
+	}
+}
 
 export class FileCache {
 	private readonly docsDir: string;
@@ -14,23 +54,65 @@ export class FileCache {
 	constructor(baseDir?: string) {
 		// Use MCP's own directory structure instead of process.cwd()
 		const mcpRoot = join(__dirname, '../../..');
-		this.docsDir = join(baseDir ?? mcpRoot, '.cache');
-		this.technologiesCachePath = join(this.docsDir, 'technologies.json');
+		this.docsDir = resolve(baseDir ?? mcpRoot, '.cache');
+		this.technologiesCachePath = join(this.docsDir, RESERVED_CACHE_FILENAME);
+	}
+
+	private assertConfinedPath(
+		filePath: string,
+		allowTechnologies = false,
+	): string {
+		const rootDir = resolve(this.docsDir);
+		const targetPath = resolve(filePath);
+		const rel = relative(rootDir, targetPath);
+
+		if (
+			!rel ||
+			rel.startsWith('..') ||
+			isAbsolute(rel) ||
+			rel.includes('/') ||
+			rel.includes('\\')
+		) {
+			throw new CacheError(
+				`Refusing cache operation outside cache directory: ${filePath}`,
+			);
+		}
+
+		if (!allowTechnologies && rel.toLowerCase() === RESERVED_CACHE_FILENAME) {
+			throw new CacheError(
+				`Cache entry collides with reserved ${RESERVED_CACHE_FILENAME}`,
+			);
+		}
+
+		return targetPath;
+	}
+
+	private async safeUnlink(
+		filePath: string,
+		allowTechnologies = false,
+	): Promise<void> {
+		const confinedPath = this.assertConfinedPath(filePath, allowTechnologies);
+		await fs.unlink(confinedPath).catch(() => {});
 	}
 
 	private async atomicWriteJson(
 		filePath: string,
 		data: unknown,
+		allowTechnologies = false,
 	): Promise<void> {
+		const confinedTarget = this.assertConfinedPath(filePath, allowTechnologies);
 		await this.ensureCacheDir();
 		const randomSuffix = Math.random().toString(36).slice(2, 8);
-		const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${randomSuffix}`;
+		const tmpPath = this.assertConfinedPath(
+			`${confinedTarget}.tmp.${process.pid}.${Date.now()}.${randomSuffix}`,
+			false,
+		);
 		try {
 			await fs.writeFile(tmpPath, JSON.stringify(data, null, 2), 'utf8');
-			await fs.rename(tmpPath, filePath);
+			await fs.rename(tmpPath, confinedTarget);
 		} catch (err) {
-			await fs.unlink(tmpPath).catch(() => {});
-			logger.warn(`Failed atomic write to ${filePath}:`, err);
+			await this.safeUnlink(tmpPath).catch(() => {});
+			logger.warn(`Failed atomic write to ${confinedTarget}:`, err);
 			throw err;
 		}
 	}
@@ -38,8 +120,8 @@ export class FileCache {
 	async loadFramework(
 		frameworkName: string,
 	): Promise<FrameworkData | undefined> {
-		await this.ensureCacheDir();
 		const cachePath = this.getCachePath(frameworkName);
+		await this.ensureCacheDir();
 		try {
 			const raw = await fs.readFile(cachePath, 'utf8');
 			return JSON.parse(raw) as FrameworkData;
@@ -52,7 +134,7 @@ export class FileCache {
 				logger.warn(
 					`Corrupted framework cache at ${cachePath}. Purging cache file.`,
 				);
-				await fs.unlink(cachePath).catch(() => {});
+				await this.safeUnlink(cachePath);
 				return undefined;
 			}
 
@@ -72,8 +154,7 @@ export class FileCache {
 	}
 
 	async loadSymbol(path: string): Promise<SymbolData | undefined> {
-		const safePath = path.replaceAll('/', '__');
-		const symbolCachePath = join(this.docsDir, `${safePath}.json`);
+		const symbolCachePath = this.getSymbolCachePath(path);
 		try {
 			const raw = await fs.readFile(symbolCachePath, 'utf8');
 			return JSON.parse(raw) as SymbolData;
@@ -86,7 +167,7 @@ export class FileCache {
 				logger.warn(
 					`Corrupted symbol cache at ${symbolCachePath}. Purging cache file.`,
 				);
-				await fs.unlink(symbolCachePath).catch(() => {});
+				await this.safeUnlink(symbolCachePath);
 				return undefined;
 			}
 
@@ -96,8 +177,8 @@ export class FileCache {
 	}
 
 	async saveSymbol(path: string, data: SymbolData): Promise<void> {
-		const safePath = path.replaceAll('/', '__');
-		await this.atomicWriteJson(join(this.docsDir, `${safePath}.json`), data);
+		const symbolCachePath = this.getSymbolCachePath(path);
+		await this.atomicWriteJson(symbolCachePath, data);
 	}
 
 	async loadTechnologies(): Promise<Record<string, Technology> | undefined> {
@@ -147,7 +228,7 @@ export class FileCache {
 				logger.warn(
 					`Corrupted technologies cache at ${this.technologiesCachePath}. Purging cache file.`,
 				);
-				await fs.unlink(this.technologiesCachePath).catch(() => {});
+				await this.safeUnlink(this.technologiesCachePath, true);
 				return undefined;
 			}
 
@@ -159,7 +240,7 @@ export class FileCache {
 	async saveTechnologies(
 		technologies: Record<string, Technology>,
 	): Promise<void> {
-		await this.atomicWriteJson(this.technologiesCachePath, technologies);
+		await this.atomicWriteJson(this.technologiesCachePath, technologies, true);
 	}
 
 	private sanitizeFrameworkName(name: string): string {
@@ -171,7 +252,39 @@ export class FileCache {
 	}
 
 	private getCachePath(frameworkName: string): string {
+		assertValidCacheKey(frameworkName, 'framework name', {
+			allowSlash: false,
+			maxLength: MAX_FRAMEWORK_NAME_LENGTH,
+		});
 		const safeName = this.sanitizeFrameworkName(frameworkName);
-		return join(this.docsDir, `${safeName}.json`);
+		if (
+			!safeName ||
+			safeName.startsWith('.') ||
+			safeName.endsWith('.') ||
+			safeName.toLowerCase() === RESERVED_CACHE_BASENAME
+		) {
+			throw new CacheError(`Invalid framework cache key: ${frameworkName}`);
+		}
+		return this.assertConfinedPath(join(this.docsDir, `${safeName}.json`));
+	}
+
+	private getSymbolCachePath(symbolPath: string): string {
+		assertValidCacheKey(symbolPath, 'symbol path', {
+			allowSlash: true,
+			maxLength: MAX_SYMBOL_PATH_LENGTH,
+		});
+		const safePath = symbolPath
+			.replaceAll('/', '__')
+			.replaceAll(/[^A-Za-z0-9._-]/g, '_');
+		if (
+			!safePath ||
+			safePath.includes('..') ||
+			safePath.startsWith('.') ||
+			safePath.endsWith('.') ||
+			safePath.toLowerCase() === RESERVED_CACHE_BASENAME
+		) {
+			throw new CacheError(`Invalid symbol cache key: ${symbolPath}`);
+		}
+		return this.assertConfinedPath(join(this.docsDir, `${safePath}.json`));
 	}
 }

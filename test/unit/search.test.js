@@ -2,6 +2,7 @@ import assert from 'node:assert';
 import http from 'node:http';
 import test from 'node:test';
 import { AppleDocsDB } from '../../dist/server/db/database.js';
+import { logger } from '../../dist/server/logger.js';
 import { HybridSearchEngine } from '../../dist/server/services/search/hybrid-search.js';
 import { GeminiSemanticSearch } from '../../dist/server/services/search/semantic-search.js';
 
@@ -202,16 +203,17 @@ test('HybridSearchEngine performs semantic vector match if items exist in DB', a
 		embedding: mismatched,
 	});
 	const warnings = [];
-	const originalWarn = console.warn;
-	console.warn = (...args) => {
-		warnings.push(args.join(' '));
-	};
+	const unsubscribe = logger.subscribe((entry) => {
+		if (entry.levelName === 'warn') {
+			warnings.push(entry.message);
+		}
+	});
 	try {
 		const filtered = engine.searchSemanticWithVector(queryVec);
 		assert.strictEqual(filtered.length, 1);
 		assert.strictEqual(filtered[0].id, 'guide-location');
 	} finally {
-		console.warn = originalWarn;
+		unsubscribe();
 	}
 	// The width comparison is a corpus-level fact, so it is reported once —
 	// naming the widths and both remedies, not the id of the one bad row.
@@ -248,15 +250,16 @@ test('a stale-width corpus warns exactly once per query with both remedies', () 
 	queryVec[0] = 1;
 
 	const warnings = [];
-	const originalWarn = console.warn;
-	console.warn = (...args) => {
-		warnings.push(args.join(' '));
-	};
+	const unsubscribe = logger.subscribe((entry) => {
+		if (entry.levelName === 'warn') {
+			warnings.push(entry.message);
+		}
+	});
 	try {
 		assert.deepStrictEqual(engine.searchSemanticWithVector(queryVec), []);
 		assert.deepStrictEqual(engine.searchSemanticWithVector(queryVec), []);
 	} finally {
-		console.warn = originalWarn;
+		unsubscribe();
 	}
 
 	assert.strictEqual(

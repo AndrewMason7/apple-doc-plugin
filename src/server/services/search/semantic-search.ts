@@ -345,7 +345,6 @@ export class GeminiSemanticSearch implements EmbeddingProvider {
 			const got = Array.isArray(values) ? String(values.length) : 'none';
 			const warningMsg = `Warning: Gemini API returned ${got} dimensions, expected ${requestedDims}`;
 			log.warn(warningMsg);
-			console.warn(warningMsg);
 			return null;
 		}
 		// gemini-embedding-2 renormalizes truncated vectors. gemini-embedding-001 does not:
@@ -566,7 +565,6 @@ export class GeminiSemanticSearch implements EmbeddingProvider {
 				if (!MULTIMODAL_MIME_TYPES.has(mime)) {
 					const warningMsg = `Warning: Unsupported embedding MIME type "${mimeType}". Supported inputs are PNG, JPEG, MP4, MOV, MP3, WAV, and PDF.`;
 					log.warn(warningMsg);
-					console.warn(warningMsg);
 					return null;
 				}
 				parts.push({

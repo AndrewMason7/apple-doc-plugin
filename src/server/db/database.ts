@@ -12,11 +12,11 @@ import {
 	canonicalFrameworkFromSlug,
 	frameworkSlugFromPath,
 } from './path-attribution.js';
-import { levenshteinDistance } from '../services/levenshtein.js';
+import { levenshteinDistance } from '../shared/string-distance.js';
 import {
 	areEmbeddingModelsCompatible,
 	normalizeEmbeddingModelId,
-} from '../services/search/embedding-provider.js';
+} from '../shared/embedding-models.js';
 
 const nodeRequire = createRequire(import.meta.url);
 let BetterSqlite3: typeof DatabaseConstructor | null = null;
@@ -127,6 +127,8 @@ export class AppleDocsDB {
 	private vectorCache: SemanticItem[] | null = null;
 	private hasVec = false;
 	private vecDimensions = 768;
+	private nonVecWidthCount = 0;
+	private maxNonVecWidth: number | null = null;
 	private fd: number | null = null;
 	private openedInode: number | null = null;
 	private openedDev: number | null = null;
@@ -519,6 +521,49 @@ export class AppleDocsDB {
 		}
 	}
 
+	/**
+	 * Cheap existence check for vectors matching a specific dimension width.
+	 * Avoids deserializing BLOB payloads when verifying whether a mismatched
+	 * corpus contains any scorable vectors at all.
+	 */
+	hasVectorsOfWidth(width: number): boolean {
+		if (!Number.isFinite(width) || width <= 0) return false;
+		try {
+			const row = this.db
+				.prepare(
+					`SELECT 1 AS found FROM semantic_items WHERE LENGTH(embedding) = ? LIMIT 1`,
+				)
+				.get(width * 4) as { found: number } | undefined;
+			return Boolean(row?.found);
+		} catch (err) {
+			logger.warn(
+				'Failed to check vector width presence:',
+				err instanceof Error ? err.message : String(err),
+			);
+			return false;
+		}
+	}
+
+	/**
+	 * Returns in-session width mismatch stats recorded when non-vecDimensions
+	 * vectors were inserted alongside vec-indexed vectors, in O(1) time.
+	 */
+	getObservedWidthMismatch(
+		expectedWidth: number,
+	): { storedWidth: number; count: number } | null {
+		if (
+			this.nonVecWidthCount > 0 &&
+			this.maxNonVecWidth !== null &&
+			this.maxNonVecWidth !== expectedWidth
+		) {
+			return {
+				storedWidth: this.maxNonVecWidth,
+				count: this.nonVecWidthCount,
+			};
+		}
+		return null;
+	}
+
 	getStoredEmbeddingModel(): string | null {
 		const raw = this.getMeta('embedding_model')?.trim();
 		return raw && raw.length > 0 ? raw : null;
@@ -532,6 +577,8 @@ export class AppleDocsDB {
 			} catch {}
 		}
 		this.vectorCache = null;
+		this.nonVecWidthCount = 0;
+		this.maxNonVecWidth = null;
 		this.setMeta('semantic_item_count', '0');
 		this.setMeta('has_embeddings', 'false');
 	}
@@ -879,6 +926,18 @@ export class AppleDocsDB {
 				);
 
 				if (
+					item.embedding &&
+					item.embedding.length > 0 &&
+					item.embedding.length !== vecDims
+				) {
+					this.nonVecWidthCount += 1;
+					this.maxNonVecWidth = Math.max(
+						this.maxNonVecWidth ?? 0,
+						item.embedding.length,
+					);
+				}
+
+				if (
 					hasVec &&
 					deleteVec &&
 					insertVec &&
@@ -905,13 +964,11 @@ export class AppleDocsDB {
 	getSemanticItems(framework?: string): SemanticItem[] {
 		this.assertNotReplaced();
 		if (!this.vectorCache) {
-			const rows = this.db
-				.prepare(
-					'SELECT id, framework, title, kind, summary, path, media_url, media_type, embedding FROM semantic_items',
-				)
-				.all() as any[];
+			const stmt = this.db.prepare(
+				'SELECT id, framework, title, kind, summary, path, media_url, media_type, embedding FROM semantic_items',
+			);
 			const items: SemanticItem[] = [];
-			for (const r of rows) {
+			for (const r of stmt.iterate() as Iterable<any>) {
 				const buf = r.embedding as Buffer;
 				const f32 = deserializeFloat32Array(buf);
 				if (!f32 || f32.length === 0) continue;

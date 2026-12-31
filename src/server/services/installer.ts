@@ -1,8 +1,10 @@
 import {
-	copyFileSync,
 	existsSync,
+	lstatSync,
 	mkdirSync,
 	readFileSync,
+	renameSync,
+	unlinkSync,
 	writeFileSync,
 } from 'node:fs';
 import path, { dirname, resolve } from 'node:path';
@@ -22,6 +24,13 @@ export interface InstallServerConfig {
 	command: string;
 	args: string[];
 	env?: Record<string, string>;
+}
+
+export interface ResolvePathOptions {
+	homeDir?: string;
+	appData?: string;
+	platform?: NodeJS.Platform;
+	pathExists?: (p: string) => boolean;
 }
 
 export interface InstallOptions {
@@ -49,6 +58,8 @@ export interface InstallOptions {
 	appData?: string;
 	/** Injectable platform override (for testing) */
 	platform?: NodeJS.Platform;
+	/** Injectable path existence check (for testing) */
+	pathExists?: (p: string) => boolean;
 }
 
 export interface InstallResult {
@@ -132,15 +143,49 @@ export function cleanJsonComments(raw: string): string {
 		}
 	}
 
-	let cleaned = chars.join('');
-	// Strip trailing commas before closing braces/brackets
-	let prev: string;
-	do {
-		prev = cleaned;
-		cleaned = cleaned.replace(/,(\s*[}\]])/g, '$1');
-	} while (cleaned !== prev);
+	const withoutComments = chars.join('');
+	// Second pass: strip trailing commas before '}' or ']' ONLY outside strings
+	const out: string[] = [];
+	inString = false;
+	isEscaped = false;
+	for (let i = 0; i < withoutComments.length; i++) {
+		const ch = withoutComments[i];
+		if (inString) {
+			out.push(ch);
+			if (isEscaped) {
+				isEscaped = false;
+			} else if (ch === '\\') {
+				isEscaped = true;
+			} else if (ch === '"') {
+				inString = false;
+			}
+			continue;
+		}
+		if (ch === '"') {
+			inString = true;
+			isEscaped = false;
+			out.push(ch);
+			continue;
+		}
+		if (ch === ',') {
+			let j = i + 1;
+			while (
+				j < withoutComments.length &&
+				(withoutComments[j] === ' ' ||
+					withoutComments[j] === '\t' ||
+					withoutComments[j] === '\n' ||
+					withoutComments[j] === '\r')
+			) {
+				j++;
+			}
+			if (withoutComments[j] === '}' || withoutComments[j] === ']') {
+				continue;
+			}
+		}
+		out.push(ch);
+	}
 
-	return cleaned;
+	return out.join('');
 }
 
 /**
@@ -148,14 +193,11 @@ export function cleanJsonComments(raw: string): string {
  */
 export function resolveTargetConfigPath(
 	target: string,
-	options: {
-		homeDir?: string;
-		appData?: string;
-		platform?: NodeJS.Platform;
-	} = {},
+	options: ResolvePathOptions = {},
 ): string {
 	const platform = options.platform ?? process.platform;
 	const p = platform === 'win32' ? path.win32 : path.posix;
+	const pathExists = options.pathExists ?? existsSync;
 
 	const home =
 		options.homeDir ??
@@ -178,7 +220,7 @@ export function resolveTargetConfigPath(
 					'Library/Application Support/Cursor/User/globalStorage/cursor.mcp/mcp.json',
 				);
 				const macFallback = p.join(home, '.cursor/mcp.json');
-				if (existsSync(macFallback) && !existsSync(macPrimary)) {
+				if (pathExists(macFallback) && !pathExists(macPrimary)) {
 					return macFallback;
 				}
 				return macPrimary;
@@ -224,7 +266,12 @@ export function resolveTargetConfigPath(
 		}
 
 		case 'antigravity': {
-			return p.join(home, '.gemini', 'antigravity', 'mcp_config.json');
+			const primary = p.join(home, '.gemini', 'config', 'mcp_config.json');
+			const legacy = p.join(home, '.gemini', 'antigravity', 'mcp_config.json');
+			if (pathExists(legacy) && !pathExists(primary)) {
+				return legacy;
+			}
+			return primary;
 		}
 
 		case 'vscode': {
@@ -244,6 +291,19 @@ export function resolveTargetConfigPath(
 	}
 }
 
+function writeFileAtomic(filePath: string, content: string): void {
+	const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+	try {
+		writeFileSync(tmpPath, content, { encoding: 'utf8', mode: 0o600 });
+		renameSync(tmpPath, filePath);
+	} catch (err) {
+		try {
+			unlinkSync(tmpPath);
+		} catch {}
+		throw err;
+	}
+}
+
 /**
  * Installs or updates MCP server entry in target IDE / Agent configuration.
  */
@@ -255,6 +315,7 @@ export function installMcpServer(options: InstallOptions): InstallResult {
 			homeDir: options.homeDir,
 			appData: options.appData,
 			platform: options.platform,
+			pathExists: options.pathExists,
 		});
 
 	const serverName = options.serverName || 'apple-docs';
@@ -288,13 +349,32 @@ export function installMcpServer(options: InstallOptions): InstallResult {
 	let createdNew = true;
 	let updatedExisting = false;
 	let backupPath: string | undefined;
+	let originalRawContent: string | undefined;
 
-	if (existsSync(configPath)) {
+	let configExists = false;
+	try {
+		const stat = lstatSync(configPath);
+		if (stat.isSymbolicLink()) {
+			throw new Error(
+				`Refusing to read or modify symlink config path: "${configPath}"`,
+			);
+		}
+		if (!stat.isFile()) {
+			throw new Error(`Config path is not a regular file: "${configPath}"`);
+		}
+		configExists = true;
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+			throw err;
+		}
+	}
+
+	if (configExists) {
 		createdNew = false;
 		try {
-			const rawContent = readFileSync(configPath, 'utf8');
-			if (rawContent.trim()) {
-				existingConfig = JSON.parse(cleanJsonComments(rawContent));
+			originalRawContent = readFileSync(configPath, 'utf8');
+			if (originalRawContent.trim()) {
+				existingConfig = JSON.parse(cleanJsonComments(originalRawContent));
 			}
 		} catch (err) {
 			if (!options.force) {
@@ -334,17 +414,29 @@ export function installMcpServer(options: InstallOptions): InstallResult {
 		const targetDir = dirname(configPath);
 		mkdirSync(targetDir, { recursive: true });
 
-		if (!createdNew && !options.force) {
+		if (!createdNew && !options.force && originalRawContent !== undefined) {
 			backupPath = `${configPath}.bak`;
 			try {
-				copyFileSync(configPath, backupPath);
+				try {
+					const backupStat = lstatSync(backupPath);
+					if (backupStat.isSymbolicLink()) {
+						throw new Error(
+							`Refusing to overwrite symlink backup: ${backupPath}`,
+						);
+					}
+				} catch (err) {
+					if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+						throw err;
+					}
+				}
+				writeFileAtomic(backupPath, originalRawContent);
 			} catch {
 				// Non-fatal if backup cannot be written
 				backupPath = undefined;
 			}
 		}
 
-		writeFileSync(configPath, formattedJson, 'utf8');
+		writeFileAtomic(configPath, formattedJson);
 	}
 
 	return {

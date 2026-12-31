@@ -1,14 +1,14 @@
 {
-	"$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+	"$schema": "https://antigravity.google/schemas/v1/plugin.json",
 	"name": "apple-doc-plugin",
 	"displayName": "Apple Developer Documentation",
 	"version": "1.1.0",
-	"description": "Instant offline access to Apple Developer Documentation with smart SQLite FTS5 search, wildcard matching, hybrid semantic and cross-framework idiom search, and DocC markdown extraction.",
+	"description": "Offline Apple Developer Documentation: 118,255 iOS 27.4 symbols across 49 frameworks with SQLite FTS5, cross-framework idiom RRF, local 768-d hybrid search, and DocC extraction.",
 	"logo": "assets/logo.png",
 	"suggestedPrompts": [
-		"Search Apple documentation for NavigationSplitView and its toolbar modifiers",
-		"How do I prevent interactive sheet dismissal in SwiftUI on iOS 18?",
-		"Look up modern SwiftData @Model relationship options and delete rules"
+		"Build an on-device structured generation flow using FoundationModels @Generable and LanguageModelSession",
+		"How do I prevent interactive sheet swipe dismissal and map React useEffect lifecycle patterns in SwiftUI?",
+		"Scaffold a Swift 6.2 SwiftData @Model with #Predicate queries and an @Observable @MainActor view model"
 	],
 	"author": {
 		"name": "Andrew Mason",
@@ -16,15 +16,21 @@
 	},
 	"license": "MIT",
 	"homepage": "https://github.com/AndrewMason7/apple-doc-plugin#readme",
-	"repository": "https://github.com/AndrewMason7/apple-doc-plugin.git",
+	"repository": "https://github.com/AndrewMason7/apple-doc-plugin",
 	"keywords": [
 		"apple",
 		"documentation",
+		"docc",
 		"ios",
 		"macos",
-		"swiftui",
-		"uikit",
+		"visionos",
 		"swift",
+		"swiftui",
+		"swiftdata",
+		"uikit",
+		"foundation-models",
+		"app-intents",
+		"idiom-search",
 		"mcp",
 		"sqlite",
 		"fts5"

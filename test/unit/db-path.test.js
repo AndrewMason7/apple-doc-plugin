@@ -19,7 +19,10 @@ import {
 	safeEnsureRuntimeDbSeeded,
 } from '../../dist/server/db/db-path.js';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { gzipSync } from 'node:zlib';
+
+const require = createRequire(import.meta.url);
 
 // The repository root, derived from this test file rather than from cwd: the
 // resolver must agree with the repo layout whatever directory the caller is in.
@@ -98,13 +101,53 @@ test('APPLE_DOCS_DB_PATH replaces the default', () => {
 	);
 });
 
-test('a ${extensionPath} prefix expands to the project root', () => {
+test('a ${extensionPath}, ${PLUGIN_ROOT}, or ${PLUGIN_DATA} prefix expands cleanly', () => {
 	assert.strictEqual(
 		resolveDbPath({
 			env: { APPLE_DOCS_DB_PATH: '${extensionPath}/data/custom.db' },
 		}),
 		path.join(REPO_ROOT, 'data', 'custom.db'),
 		'the MCP config convention must keep working',
+	);
+	assert.strictEqual(
+		resolveDbPath({
+			env: {
+				PLUGIN_ROOT: '/opt/plugins/apple-doc-plugin',
+				APPLE_DOCS_DB_PATH: '${PLUGIN_ROOT}/data/from-root.db',
+			},
+		}),
+		'/opt/plugins/apple-doc-plugin/data/from-root.db',
+	);
+	assert.strictEqual(
+		resolveDbPath({
+			env: {
+				PLUGIN_DATA: '/var/agy/plugin-data/apple-doc-plugin',
+				APPLE_DOCS_DB_PATH: '${PLUGIN_DATA}/persisted.db',
+			},
+		}),
+		'/var/agy/plugin-data/apple-doc-plugin/persisted.db',
+	);
+});
+
+test('PLUGIN_DATA takes precedence over <root>/data when APPLE_DOCS_DB_PATH is unset so installed Antigravity plugins survive upgrades', () => {
+	assert.strictEqual(
+		resolveDbPath({
+			env: { PLUGIN_DATA: '/var/agy/plugin-data/apple-doc-plugin' },
+			writableCheck: () => true,
+		}),
+		'/var/agy/plugin-data/apple-doc-plugin/apple-docs.runtime.db',
+	);
+
+	// Falls back cleanly if PLUGIN_DATA is reported non-writable
+	assert.strictEqual(
+		resolveDbPath({
+			env: {
+				PLUGIN_DATA: '/readonly/plugin-data',
+				XDG_CACHE_HOME: '/tmp/xdg-cache',
+			},
+			writableCheck: () => false,
+		}),
+		'/tmp/xdg-cache/apple-docs/apple-docs.runtime.db',
 	);
 });
 
@@ -357,7 +400,53 @@ test('ensureRuntimeDbSeeded materializes from .jsonl.gz shards, verifies SHA-256
 			db2.prepare('SELECT COUNT(*) AS c FROM semantic_items').get().c,
 			1,
 		);
+		const indexNames = db2
+			.prepare(
+				"SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'symbols'",
+			)
+			.all()
+			.map((r) => r.name);
+		assert.ok(
+			indexNames.includes('idx_symbols_path'),
+			'materialized DB must include idx_symbols_path',
+		);
+		assert.ok(
+			indexNames.includes('idx_symbols_framework_primary'),
+			'materialized DB must include idx_symbols_framework_primary',
+		);
+		assert.ok(
+			indexNames.includes('idx_symbols_title_nocase'),
+			'materialized DB must include idx_symbols_title_nocase',
+		);
 		db2.close();
+
+		// Malformed shard record (< 8 fields) fails closed
+		const badGz = gzipSync(Buffer.from('["too","short"]\n', 'utf8'));
+		const badSha = createHash('sha256').update(badGz).digest('hex');
+		fs.writeFileSync(path.join(shardDir, 'symbols-01.jsonl.gz'), badGz);
+		fs.writeFileSync(
+			path.join(shardDir, 'corpus.manifest.json'),
+			JSON.stringify({
+				formatVersion: 1,
+				corpusSha256: createHash('sha256')
+					.update(`symbols-01.jsonl.gz:${badSha}\n`)
+					.digest('hex'),
+				symbolCount: 1,
+				builtAt: '2026-12-31T06:00:00.000Z',
+				repairedAt: '2026-12-31T06:00:00.000Z',
+				frameworks: ['SwiftUI'],
+				shards: [{ file: 'symbols-01.jsonl.gz', rows: 1, sha256: badSha }],
+			}),
+		);
+		assert.throws(
+			() =>
+				ensureRuntimeDbSeeded({
+					env: {},
+					root: tmpRoot,
+					writableCheck: () => true,
+				}),
+			/Malformed symbol record/,
+		);
 
 		// Tampered shard fails closed on corpus refresh
 		writeCorpus('ViewV2', '2026-12-31T12:00:00.000Z');
@@ -383,4 +472,164 @@ test('README documents data/apple-docs.runtime.db and XDG_CACHE_HOME fallback', 
 	const readme = fs.readFileSync(path.join(REPO_ROOT, 'README.md'), 'utf8');
 	assert.match(readme, /data\/apple-docs\.runtime\.db/);
 	assert.match(readme, /XDG_CACHE_HOME/);
+});
+
+test('resolveDbPath walks up to nearest existing ancestor for nested uncreated PLUGIN_DATA and rejects non-directory ancestors or relative PLUGIN_DATA', () => {
+	const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'apple-docs-nested-'));
+	try {
+		const nestedPluginData = path.join(tmpBase, 'a', 'b', 'c', 'plugin-data');
+		assert.strictEqual(fs.existsSync(path.join(tmpBase, 'a')), false);
+		assert.strictEqual(
+			resolveDbPath({
+				env: { PLUGIN_DATA: nestedPluginData },
+				root: '/nonexistent/readonly-root',
+			}),
+			path.join(nestedPluginData, 'apple-docs.runtime.db'),
+		);
+
+		// Ancestor that is a regular file is not writable as a directory
+		const regularFile = path.join(tmpBase, 'not-a-dir');
+		fs.writeFileSync(regularFile, 'hi');
+		const underFile = path.join(regularFile, 'nested', 'plugin-data');
+		assert.strictEqual(
+			resolveDbPath({
+				env: {
+					PLUGIN_DATA: underFile,
+					XDG_CACHE_HOME: path.join(tmpBase, 'xdg'),
+				},
+				root: '/nonexistent/readonly-root',
+			}),
+			path.join(tmpBase, 'xdg', 'apple-docs', 'apple-docs.runtime.db'),
+		);
+
+		// Relative PLUGIN_DATA must not be used as a root
+		assert.strictEqual(
+			resolveDbPath({
+				env: { PLUGIN_DATA: 'relative/plugin-data' },
+				root: tmpBase,
+				writableCheck: () => true,
+			}),
+			path.join(tmpBase, 'data', 'apple-docs.runtime.db'),
+		);
+	} finally {
+		fs.rmSync(tmpBase, { recursive: true, force: true });
+	}
+});
+
+test('placeholder expansion preserves $& and $$ metacharacters and falls back cleanly with stderr warning when ${PLUGIN_DATA} is unset', () => {
+	const { expandLauncherDbPath } = require(
+		path.join(REPO_ROOT, 'bin/launcher.cjs'),
+	);
+	const dollarPluginData = '/var/agy/dir$&$$/plugin-data';
+	const dollarPluginRoot = '/opt/plugins/root$&$$';
+
+	assert.strictEqual(
+		resolveDbPath({
+			env: {
+				PLUGIN_DATA: dollarPluginData,
+				APPLE_DOCS_DB_PATH: '${PLUGIN_DATA}/runtime.db',
+			},
+		}),
+		path.join(dollarPluginData, 'runtime.db'),
+	);
+	assert.strictEqual(
+		resolveDbPath({
+			env: {
+				PLUGIN_ROOT: dollarPluginRoot,
+				APPLE_DOCS_DB_PATH: '${PLUGIN_ROOT}/data/custom.db',
+			},
+		}),
+		path.join(dollarPluginRoot, 'data', 'custom.db'),
+	);
+	assert.strictEqual(
+		expandLauncherDbPath('${PLUGIN_DATA}/runtime.db', {
+			root: '/opt/plugin',
+			env: { PLUGIN_DATA: dollarPluginData },
+		}),
+		`${dollarPluginData}/runtime.db`,
+	);
+	assert.strictEqual(
+		expandLauncherDbPath('${PLUGIN_ROOT}/data/custom.db', {
+			root: '/opt/plugin',
+			env: { PLUGIN_ROOT: dollarPluginRoot },
+		}),
+		`${dollarPluginRoot}/data/custom.db`,
+	);
+
+	// Unset ${PLUGIN_DATA} in APPLE_DOCS_DB_PATH warns on stderr and falls back
+	const warnings = [];
+	const origWrite = process.stderr.write.bind(process.stderr);
+	process.stderr.write = (chunk) => {
+		warnings.push(String(chunk));
+		return true;
+	};
+	try {
+		const fallbackPath = resolveDbPath({
+			env: {
+				APPLE_DOCS_DB_PATH: '${PLUGIN_DATA}/apple-docs.runtime.db',
+				XDG_CACHE_HOME: '/tmp/xdg-fallback',
+			},
+			writableCheck: () => false,
+		});
+		assert.strictEqual(
+			fallbackPath,
+			'/tmp/xdg-fallback/apple-docs/apple-docs.runtime.db',
+		);
+		assert.ok(
+			warnings.some((w) => w.includes('PLUGIN_DATA')),
+			'must emit clear stderr warning when ${PLUGIN_DATA} is unset',
+		);
+	} finally {
+		process.stderr.write = origWrite;
+	}
+});
+
+test('bin/launcher.cjs resolveBootstrapStateDir is pure, walks nested ancestors, and scopes tmpdir per UID and root hash', () => {
+	const { resolveBootstrapStateDir, isDirWritable } = require(
+		path.join(REPO_ROOT, 'bin/launcher.cjs'),
+	);
+	const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'apple-docs-boot-'));
+	try {
+		const uncreatedNested = path.join(tmpBase, 'deep', 'nested', 'state');
+		assert.strictEqual(isDirWritable(uncreatedNested), true);
+
+		const resolvedNested = resolveBootstrapStateDir({
+			root: '/readonly/plugin-root',
+			env: { PLUGIN_DATA: uncreatedNested },
+			writableCheck: (dir) => dir === uncreatedNested,
+		});
+		assert.strictEqual(resolvedNested, uncreatedNested);
+		assert.strictEqual(
+			fs.existsSync(path.join(tmpBase, 'deep')),
+			false,
+			'resolveBootstrapStateDir must be pure and never create directories',
+		);
+
+		const fallback1 = resolveBootstrapStateDir({
+			root: '/readonly/plugin-root-a',
+			env: {},
+			writableCheck: () => false,
+		});
+		const fallback2 = resolveBootstrapStateDir({
+			root: '/readonly/plugin-root-b',
+			env: {},
+			writableCheck: () => false,
+		});
+		assert.notStrictEqual(fallback1, fallback2);
+		assert.strictEqual(
+			fs.existsSync(fallback1),
+			false,
+			'tmpdir fallback must not be created inside pure resolveBootstrapStateDir',
+		);
+		const uid =
+			typeof process.getuid === 'function' ? String(process.getuid()) : '';
+		if (uid) {
+			assert.match(
+				path.basename(fallback1),
+				new RegExp(`^apple-doc-plugin-${uid}-[0-9a-f]{12}$`),
+			);
+		}
+	} finally {
+		fs.rmSync(tmpBase, { recursive: true, force: true });
+	}
 });

@@ -16,6 +16,8 @@ CREATE TABLE IF NOT EXISTS symbols (
 );
 
 CREATE INDEX IF NOT EXISTS idx_symbols_path ON symbols(path);
+CREATE INDEX IF NOT EXISTS idx_symbols_framework_primary ON symbols(framework, is_primary_type);
+CREATE INDEX IF NOT EXISTS idx_symbols_title_nocase ON symbols(title COLLATE NOCASE);
 
 
 CREATE VIRTUAL TABLE IF NOT EXISTS symbols_fts USING fts5(

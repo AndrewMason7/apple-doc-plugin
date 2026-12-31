@@ -1,9 +1,16 @@
 import axios from 'axios';
 import { MemoryCache } from './cache/memory-cache.js';
-import { AppleDocsNetworkError } from '../server/errors.js';
+import { AppleDocsNetworkError, ValidationError } from '../server/errors.js';
 import { logger } from '../server/logger.js';
 
 const baseUrl = 'https://developer.apple.com/tutorials/data';
+const ALLOWED_ORIGIN = 'https://developer.apple.com';
+const ALLOWED_PATH_PREFIX = '/tutorials/data/';
+const MAX_DOCC_RESPONSE_BYTES = 2 * 1024 * 1024;
+const MAX_REQUEST_PATH_LENGTH = 512;
+const FORBIDDEN_PATH_CHARS_RE = /[\u0000-\u0020\u007f-\u009f\\?#%@]/;
+const VALID_DOCC_PATH_RE = /^[A-Za-z0-9][A-Za-z0-9/_.-]*$/;
+const VALID_SINGLE_SEGMENT_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
 const headers = {
 	dnt: '1',
@@ -18,6 +25,96 @@ export interface RetryOptions {
 	maxDelayMs?: number;
 }
 
+/**
+ * Strictly allowlist Apple DocC CDN request paths to prevent SSRF, traversal,
+ * and query/fragment injection.
+ */
+export function validateDocCRequestPath(
+	reqPath: string,
+	requireDocCPrefix = false,
+): string {
+	if (
+		typeof reqPath !== 'string' ||
+		reqPath.length === 0 ||
+		reqPath.length > MAX_REQUEST_PATH_LENGTH
+	) {
+		throw new ValidationError(
+			'Invalid Apple DocC path: must be a non-empty bounded string',
+		);
+	}
+
+	if (
+		FORBIDDEN_PATH_CHARS_RE.test(reqPath) ||
+		reqPath.includes('..') ||
+		reqPath.includes('//') ||
+		reqPath.startsWith('/') ||
+		reqPath.endsWith('/')
+	) {
+		throw new ValidationError(
+			'Invalid Apple DocC path: contains forbidden path or URL characters',
+		);
+	}
+
+	if (!VALID_DOCC_PATH_RE.test(reqPath)) {
+		throw new ValidationError(
+			'Invalid Apple DocC path: contains unsupported characters',
+		);
+	}
+
+	const segments = reqPath.split('/');
+	for (const seg of segments) {
+		if (!seg || seg.startsWith('.') || seg.endsWith('.')) {
+			throw new ValidationError(
+				'Invalid Apple DocC path: invalid dot-bounded segment',
+			);
+		}
+	}
+
+	const lower = reqPath.toLowerCase();
+	const hasDocCPrefix =
+		lower.startsWith('documentation/') || lower.startsWith('tutorials/');
+
+	if (requireDocCPrefix) {
+		if (!hasDocCPrefix || segments.length < 2) {
+			throw new ValidationError(
+				'Invalid Apple DocC path: must target documentation/ or tutorials/',
+			);
+		}
+	} else if (segments.length >= 2) {
+		if (!hasDocCPrefix) {
+			throw new ValidationError(
+				'Invalid Apple DocC path: multi-segment path must target documentation/ or tutorials/',
+			);
+		}
+	} else if (!VALID_SINGLE_SEGMENT_RE.test(reqPath)) {
+		throw new ValidationError(
+			'Invalid Apple DocC path: single-segment path must be alphanumeric',
+		);
+	}
+
+	let parsed: URL;
+	try {
+		parsed = new URL(`${baseUrl}/${reqPath}`);
+	} catch {
+		throw new ValidationError('Invalid Apple DocC path: malformed URL');
+	}
+
+	if (
+		parsed.origin !== ALLOWED_ORIGIN ||
+		parsed.pathname !== `${ALLOWED_PATH_PREFIX}${reqPath}` ||
+		parsed.search !== '' ||
+		parsed.hash !== '' ||
+		parsed.username !== '' ||
+		parsed.password !== ''
+	) {
+		throw new ValidationError(
+			'Invalid Apple DocC path: resolved URL escaped allowed origin or prefix',
+		);
+	}
+
+	return parsed.toString();
+}
+
 export class HttpClient {
 	private readonly cache: MemoryCache;
 
@@ -26,7 +123,7 @@ export class HttpClient {
 	}
 
 	async makeRequest<T>(path: string, options: RetryOptions = {}): Promise<T> {
-		const url = `${baseUrl}/${path}`;
+		const url = validateDocCRequestPath(path, false);
 
 		// Simple cache check
 		const cached = this.cache.get<T>(url);
@@ -43,6 +140,9 @@ export class HttpClient {
 				const response = await axios.get<T>(url, {
 					headers,
 					timeout: 15_000,
+					maxRedirects: 0,
+					maxContentLength: MAX_DOCC_RESPONSE_BYTES,
+					maxBodyLength: MAX_DOCC_RESPONSE_BYTES,
 				});
 
 				// Cache the result
@@ -96,7 +196,9 @@ export class HttpClient {
 	}
 
 	async getDocumentation<T>(path: string, options?: RetryOptions): Promise<T> {
-		return this.makeRequest<T>(`${path}.json`, options);
+		const targetPath = path.endsWith('.json') ? path : `${path}.json`;
+		validateDocCRequestPath(targetPath, true);
+		return this.makeRequest<T>(targetPath, options);
 	}
 
 	clearCache(): void {

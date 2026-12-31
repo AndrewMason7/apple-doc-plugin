@@ -37,11 +37,24 @@ test('npm pack: tarball bundle meets size ceiling and file allowlist', () => {
 	);
 	assert.ok(filenames.includes('assets/logo.png'), 'Missing asset logo');
 	assert.ok(filenames.includes('dist/index.js'), 'Missing entrypoint');
+	assert.ok(filenames.includes('plugin.json'), 'Missing plugin.json manifest');
+	assert.ok(
+		filenames.includes('mcp_config.json'),
+		'Missing mcp_config.json MCP config',
+	);
 	assert.ok(
 		filenames.includes('skills/apple-docs/SKILL.md'),
 		'Missing skill definition',
 	);
 	assert.ok(filenames.includes('rules/AGENTS.md'), 'Missing rules definition');
+	assert.ok(
+		filenames.includes('rules/swift-modernization.md'),
+		'Missing glob-scoped Swift modernization rule',
+	);
+	assert.ok(
+		filenames.includes('agents/apple-api-architect.md'),
+		'Missing bundled Antigravity subagent',
+	);
 	assert.ok(filenames.includes('LICENSE'), 'Missing LICENSE');
 	assert.ok(filenames.includes('README.md'), 'Missing README.md');
 

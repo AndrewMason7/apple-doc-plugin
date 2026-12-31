@@ -84,7 +84,21 @@ const FALLBACK_EMBEDDING_STATUS: EmbeddingStatus = {
 	storageHasVectors: false,
 };
 
-export const getIndexMetadata = (context?: ServerContext): IndexMetadata => {
+export interface GetIndexMetadataOptions {
+	/**
+	 * Include expensive full-table health scans (`countUnknownKind`,
+	 * `countFrameworkPathMismatches`, `getKindDistribution`). Defaults to `true`
+	 * for `index_info` and direct callers; `get_version` sets `false` because
+	 * it does not render those fields.
+	 */
+	includeHealthStats?: boolean;
+}
+
+export const getIndexMetadata = (
+	context?: ServerContext,
+	options: GetIndexMetadataOptions = {},
+): IndexMetadata => {
+	const includeHealthStats = options.includeHealthStats ?? true;
 	const db = context?.db;
 	db?.assertNotReplaced();
 	const symbolCount = db ? db.getSymbolCount() : 0;
@@ -130,9 +144,10 @@ export const getIndexMetadata = (context?: ServerContext): IndexMetadata => {
 		hydrating,
 		storedVectorWidth,
 		storedEmbeddingModel,
-		unknownKindCount: db ? db.countUnknownKind() : 0,
-		frameworkMismatchCount: db ? db.countFrameworkPathMismatches() : 0,
-		kindDistribution: db ? db.getKindDistribution() : [],
+		unknownKindCount: includeHealthStats && db ? db.countUnknownKind() : 0,
+		frameworkMismatchCount:
+			includeHealthStats && db ? db.countFrameworkPathMismatches() : 0,
+		kindDistribution: includeHealthStats && db ? db.getKindDistribution() : [],
 	};
 };
 
@@ -207,7 +222,7 @@ const describeSearchMode = (
 export const buildVersionHandler =
 	(context?: ServerContext) => async (): Promise<ToolResponse> => {
 		context?.db?.assertNotReplaced();
-		const meta = getIndexMetadata(context);
+		const meta = getIndexMetadata(context, { includeHealthStats: false });
 		const mismatch = resolveDimensionMismatch(
 			meta.storedVectorWidth,
 			context?.searchEngine?.embeddingProvider?.dimensions ?? 0,

@@ -2,7 +2,15 @@
 	"mcpServers": {
 		"apple-docs": {
 			"command": "node",
-			"args": ["bin/launcher.cjs"]
+			"args": ["${PLUGIN_ROOT}/bin/launcher.cjs"],
+			"tools": {
+				"semantic_search": {
+					"eager": true
+				},
+				"get_documentation": {
+					"eager": true
+				}
+			}
 		}
 	}
 }

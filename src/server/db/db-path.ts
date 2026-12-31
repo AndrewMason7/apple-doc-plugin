@@ -14,7 +14,7 @@ import {
 	unlinkSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import Database from 'better-sqlite3';
@@ -42,7 +42,9 @@ export const CORPUS_MANIFEST_RELATIVE_PATH = join(
 	'corpus.manifest.json',
 );
 
-export const DEFAULT_DB_RELATIVE_PATH = join('data', 'apple-docs.runtime.db');
+export const RUNTIME_DB_FILENAME = 'apple-docs.runtime.db';
+
+export const DEFAULT_DB_RELATIVE_PATH = join('data', RUNTIME_DB_FILENAME);
 
 const CORPUS_SHARD_NAME_RE = /^symbols-\d{2}\.jsonl\.gz$/;
 const MAX_SHARD_UNCOMPRESSED_BYTES = 64 * 1024 * 1024;
@@ -82,14 +84,54 @@ export interface DbPathOverrides {
 export const isVirtualDbPath = (dbPath: string): boolean =>
 	dbPath === ':memory:' || dbPath.startsWith('file::memory:');
 
+const PLACEHOLDER_RE = /\$\{(extensionPath|PLUGIN_ROOT|PLUGIN_DATA)\}/g;
+
 const defaultWritableCheck = (targetDir: string): boolean => {
 	try {
-		const probe = existsSync(targetDir) ? targetDir : dirname(targetDir);
+		let probe = resolve(targetDir);
+		while (!existsSync(probe)) {
+			const parent = dirname(probe);
+			if (parent === probe) {
+				return false;
+			}
+			probe = parent;
+		}
+		if (!statSync(probe).isDirectory()) {
+			return false;
+		}
 		accessSync(probe, constants.W_OK);
 		return true;
 	} catch {
 		return false;
 	}
+};
+
+const expandDbPathPlaceholders = (
+	configured: string,
+	root: string,
+	env: NodeJS.ProcessEnv,
+): { expanded: string; missingPluginData: boolean } => {
+	const pluginRoot = env.PLUGIN_ROOT?.trim() || root;
+	const rawPluginData = env.PLUGIN_DATA?.trim();
+	const pluginData =
+		rawPluginData && isAbsolute(rawPluginData) ? rawPluginData : '';
+	let missingPluginData = false;
+	const expanded = configured.replace(
+		PLACEHOLDER_RE,
+		(match: string, name: string) => {
+			if (name === 'extensionPath') return root;
+			if (name === 'PLUGIN_ROOT') return pluginRoot;
+			if (name === 'PLUGIN_DATA') {
+				if (!pluginData) {
+					missingPluginData = true;
+					return match;
+				}
+				return pluginData;
+			}
+			return match;
+		},
+	);
+	return { expanded, missingPluginData };
 };
 
 /**
@@ -103,7 +145,14 @@ export function resolveSeedDbPath(overrides: DbPathOverrides = {}): string {
 	const configured = env.APPLE_DOCS_DB_PATH?.trim();
 	if (configured && configured.length > 0) {
 		if (isVirtualDbPath(configured)) return configured;
-		return resolve(root, configured.replace(/\$\{extensionPath\}/g, root));
+		const { expanded, missingPluginData } = expandDbPathPlaceholders(
+			configured,
+			root,
+			env,
+		);
+		if (!missingPluginData) {
+			return resolve(root, expanded);
+		}
 	}
 
 	return join(root, SEED_DB_RELATIVE_PATH);
@@ -126,13 +175,30 @@ export function resolveDbPath(overrides: DbPathOverrides = {}): string {
 	const configured = env.APPLE_DOCS_DB_PATH?.trim();
 	if (configured && configured.length > 0) {
 		if (isVirtualDbPath(configured)) return configured;
-		return resolve(root, configured.replace(/\$\{extensionPath\}/g, root));
+		const { expanded, missingPluginData } = expandDbPathPlaceholders(
+			configured,
+			root,
+			env,
+		);
+		if (!missingPluginData) {
+			return resolve(root, expanded);
+		}
+		process.stderr.write(
+			'[apple-doc-plugin] Warning: APPLE_DOCS_DB_PATH references ${PLUGIN_DATA}, but PLUGIN_DATA is unset or not an absolute path; falling back to default writable runtime DB resolution.\n',
+		);
 	}
 
 	const isWritable = overrides.writableCheck ?? defaultWritableCheck;
-	const dataDir = join(root, 'data');
-	if (isWritable(dataDir)) {
-		return join(root, DEFAULT_DB_RELATIVE_PATH);
+	const pluginData = env.PLUGIN_DATA?.trim();
+	if (pluginData && pluginData.length > 0 && isAbsolute(pluginData)) {
+		if (isWritable(pluginData)) {
+			return join(pluginData, RUNTIME_DB_FILENAME);
+		}
+	} else {
+		const dataDir = join(root, 'data');
+		if (isWritable(dataDir)) {
+			return join(root, DEFAULT_DB_RELATIVE_PATH);
+		}
 	}
 
 	const xdgCache = env.XDG_CACHE_HOME?.trim();
@@ -140,7 +206,7 @@ export function resolveDbPath(overrides: DbPathOverrides = {}): string {
 		xdgCache && xdgCache.length > 0
 			? xdgCache
 			: join(overrides.homeDir ?? homedir(), '.cache');
-	return join(baseCache, 'apple-docs', 'apple-docs.runtime.db');
+	return join(baseCache, 'apple-docs', RUNTIME_DB_FILENAME);
 }
 
 const readMetaValue = (filePath: string, key: string): string | null => {
@@ -165,7 +231,12 @@ const isPathInside = (candidate: string, baseDir: string): boolean => {
 	const realBase = realpathSync(baseDir);
 	const realCandidate = realpathSync(candidate);
 	const rel = relative(realBase, realCandidate);
-	return rel !== '' && !rel.startsWith('..') && !rel.startsWith('/');
+	return (
+		rel !== '' &&
+		!rel.startsWith('..') &&
+		!rel.startsWith('/') &&
+		!isAbsolute(rel)
+	);
 };
 
 const readCorpusManifest = (manifestPath: string): CorpusManifest => {
@@ -209,41 +280,6 @@ const buildRuntimeDbFromCorpus = (
 	tmpPath: string,
 ): void => {
 	const dataDir = dirname(manifestPath);
-	const records: Array<
-		[string, string, string, string, string, string, string, number]
-	> = [];
-
-	for (const shard of manifest.shards) {
-		const shardPath = join(dataDir, shard.file);
-		if (!existsSync(shardPath) || !isPathInside(shardPath, dataDir)) {
-			throw new Error(`Invalid or missing corpus shard: ${shard.file}`);
-		}
-		const compressed = readFileSync(shardPath);
-		const actualSha = createHash('sha256').update(compressed).digest('hex');
-		if (actualSha !== shard.sha256) {
-			throw new Error(
-				`SHA-256 mismatch for ${shard.file}: expected ${shard.sha256}, got ${actualSha}`,
-			);
-		}
-		const raw = gunzipSync(compressed, {
-			maxOutputLength: MAX_SHARD_UNCOMPRESSED_BYTES,
-		}).toString('utf8');
-		for (const line of raw.split('\n')) {
-			if (!line) continue;
-			const rec = JSON.parse(line) as unknown[];
-			records.push([
-				String(rec[0]),
-				String(rec[1]),
-				String(rec[2]),
-				String(rec[3]),
-				String(rec[4] ?? ''),
-				String(rec[5]),
-				String(rec[6] ?? '[]'),
-				Number(rec[7] ?? 0) ? 1 : 0,
-			]);
-		}
-	}
-
 	const db = new Database(tmpPath);
 	try {
 		db.exec(`
@@ -293,27 +329,49 @@ const buildRuntimeDbFromCorpus = (
 		const insertStmt = db.prepare(
 			'INSERT INTO symbols (id, framework, title, kind, abstract, path, platforms, is_primary_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
 		);
-		const insertAll = db.transaction(
-			(
-				rows: Array<
-					[string, string, string, string, string, string, string, number]
-				>,
-			) => {
-				for (const row of rows) {
-					insertStmt.run(
-						row[0],
-						row[1],
-						row[2],
-						row[3],
-						row[4],
-						row[5],
-						row[6],
-						row[7],
+		const insertShard = db.transaction((raw: string, shardFile: string) => {
+			let inserted = 0;
+			for (const line of raw.split('\n')) {
+				if (!line) continue;
+				const rec: unknown = JSON.parse(line);
+				if (!Array.isArray(rec) || rec.length < 8) {
+					throw new Error(
+						`Malformed symbol record in corpus shard ${shardFile}: expected array with at least 8 fields`,
 					);
 				}
-			},
-		);
-		insertAll(records);
+				insertStmt.run(
+					String(rec[0]),
+					String(rec[1]),
+					String(rec[2]),
+					String(rec[3]),
+					String(rec[4] ?? ''),
+					String(rec[5]),
+					String(rec[6] ?? '[]'),
+					Number(rec[7] ?? 0) ? 1 : 0,
+				);
+				inserted++;
+			}
+			return inserted;
+		});
+
+		let totalSymbols = 0;
+		for (const shard of manifest.shards) {
+			const shardPath = join(dataDir, shard.file);
+			if (!existsSync(shardPath) || !isPathInside(shardPath, dataDir)) {
+				throw new Error(`Invalid or missing corpus shard: ${shard.file}`);
+			}
+			const compressed = readFileSync(shardPath);
+			const actualSha = createHash('sha256').update(compressed).digest('hex');
+			if (actualSha !== shard.sha256) {
+				throw new Error(
+					`SHA-256 mismatch for ${shard.file}: expected ${shard.sha256}, got ${actualSha}`,
+				);
+			}
+			const raw = gunzipSync(compressed, {
+				maxOutputLength: MAX_SHARD_UNCOMPRESSED_BYTES,
+			}).toString('utf8');
+			totalSymbols += insertShard(raw, shard.file);
+		}
 
 		db.exec(`
 			INSERT INTO symbols_fts(symbols_fts) VALUES ('rebuild');
@@ -336,6 +394,8 @@ const buildRuntimeDbFromCorpus = (
 			END;
 
 			CREATE INDEX idx_symbols_path ON symbols(path);
+			CREATE INDEX idx_symbols_framework_primary ON symbols(framework, is_primary_type);
+			CREATE INDEX idx_symbols_title_nocase ON symbols(title COLLATE NOCASE);
 		`);
 
 		const upsertMeta = db.prepare(
@@ -347,7 +407,7 @@ const buildRuntimeDbFromCorpus = (
 			['frameworks', JSON.stringify(manifest.frameworks ?? [])],
 			['has_embeddings', 'false'],
 			['semantic_item_count', '0'],
-			['symbol_count', String(records.length)],
+			['symbol_count', String(totalSymbols)],
 			['corpus_sha256', manifest.corpusSha256],
 		];
 		const writeMeta = db.transaction((entries: Array<[string, string]>) => {
@@ -361,12 +421,12 @@ const buildRuntimeDbFromCorpus = (
 	}
 };
 
-const LOCK_STALE_MS = 60_000;
-const LOCK_WAIT_MS = 30_000;
+const LOCK_STALE_MS = 120_000;
+const LOCK_WAIT_MS = 60_000;
+const SLEEP_ARRAY = new Int32Array(new SharedArrayBuffer(4));
 
 const sleepSync = (ms: number): void => {
-	const arr = new Int32Array(new SharedArrayBuffer(4));
-	Atomics.wait(arr, 0, 0, ms);
+	Atomics.wait(SLEEP_ARRAY, 0, 0, ms);
 };
 
 const withFileLock = <T>(lockPath: string, fn: () => T): T => {
@@ -388,13 +448,15 @@ const withFileLock = <T>(lockPath: string, fn: () => T): T => {
 					} catch {}
 					continue;
 				}
-			} catch {}
+			} catch (statErr) {
+				if ((statErr as NodeJS.ErrnoException).code === 'ENOENT') {
+					continue;
+				}
+			}
 			if (Date.now() >= deadline) {
-				try {
-					unlinkSync(lockPath);
-				} catch {}
-				fd = openSync(lockPath, 'wx');
-				break;
+				throw new Error(
+					`Timed out waiting for runtime DB materialization lock (${lockPath}) after ${LOCK_WAIT_MS / 1000}s`,
+				);
 			}
 			sleepSync(25);
 		}
@@ -422,14 +484,18 @@ const withFileLock = <T>(lockPath: string, fn: () => T): T => {
  */
 export function ensureRuntimeDbSeeded(overrides: DbPathOverrides = {}): string {
 	const env = overrides.env ?? process.env;
+	const root = overrides.root ?? PROJECT_ROOT;
 	const target = resolveDbPath(overrides);
 
 	const configured = env.APPLE_DOCS_DB_PATH?.trim();
-	if ((configured && configured.length > 0) || isVirtualDbPath(target)) {
+	const hasExplicitConfigured =
+		Boolean(configured && configured.length > 0) &&
+		(isVirtualDbPath(configured!) ||
+			!expandDbPathPlaceholders(configured!, root, env).missingPluginData);
+	if (hasExplicitConfigured || isVirtualDbPath(target)) {
 		return target;
 	}
 
-	const root = overrides.root ?? PROJECT_ROOT;
 	const seedPath = join(root, SEED_DB_RELATIVE_PATH);
 	const targetExists = existsSync(target);
 

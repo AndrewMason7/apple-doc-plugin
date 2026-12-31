@@ -54,6 +54,28 @@ test('cleanJsonComments: preserves URLs and comments inside strings without corr
 	assert.strictEqual(parsed.trailing[2], 123);
 });
 
+test('cleanJsonComments: preserves ",}" and ",]}" inside JSON string literals', () => {
+	const jsonWithCommaBraces = `
+  {
+    "pattern": "a,}",
+    "arrayPattern": "b, ]",
+    "nestedPattern": "c,]}",
+    "escaped": "quote \\" ,} still inside string",
+    "items": [
+      "keep,}",
+      "also,]",
+    ],
+  }
+  `;
+	const cleaned = cleanJsonComments(jsonWithCommaBraces);
+	const parsed = JSON.parse(cleaned);
+	assert.strictEqual(parsed.pattern, 'a,}');
+	assert.strictEqual(parsed.arrayPattern, 'b, ]');
+	assert.strictEqual(parsed.nestedPattern, 'c,]}');
+	assert.strictEqual(parsed.escaped, 'quote " ,} still inside string');
+	assert.deepStrictEqual(parsed.items, ['keep,}', 'also,]']);
+});
+
 test('resolveTargetConfigPath: correctly resolves across platforms', () => {
 	const fakeHome = '/fake/home/user';
 	const fakeAppData = 'C:\\fake\\AppData';
@@ -85,14 +107,32 @@ test('resolveTargetConfigPath: correctly resolves across platforms', () => {
 		'/fake/home/user/.codeium/windsurf/mcp_config.json',
 	);
 
-	// Antigravity
+	// Antigravity (defaults to ~/.gemini/config/mcp_config.json)
 	assert.strictEqual(
 		resolveTargetConfigPath('antigravity', {
 			homeDir: fakeHome,
 			platform: 'darwin',
 		}),
-		'/fake/home/user/.gemini/antigravity/mcp_config.json',
+		'/fake/home/user/.gemini/config/mcp_config.json',
 	);
+
+	// Antigravity legacy fallback when ~/.gemini/antigravity/mcp_config.json exists and ~/.gemini/config/mcp_config.json does not
+	const legacyHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-legacy-home-'));
+	try {
+		const legacyDir = path.join(legacyHome, '.gemini', 'antigravity');
+		fs.mkdirSync(legacyDir, { recursive: true });
+		const legacyFile = path.join(legacyDir, 'mcp_config.json');
+		fs.writeFileSync(legacyFile, '{"mcpServers":{}}');
+		assert.strictEqual(
+			resolveTargetConfigPath('antigravity', {
+				homeDir: legacyHome,
+				platform: 'darwin',
+			}),
+			legacyFile,
+		);
+	} finally {
+		fs.rmSync(legacyHome, { recursive: true, force: true });
+	}
 
 	// VSCode macOS
 	assert.strictEqual(
@@ -110,6 +150,25 @@ test('resolveTargetConfigPath: correctly resolves across platforms', () => {
 			platform: 'win32',
 		}),
 		path.win32.join(fakeAppData, 'Code', 'User', 'mcp.json'),
+	);
+
+	// Injectable pathExists works without touching real filesystem
+	assert.strictEqual(
+		resolveTargetConfigPath('antigravity', {
+			homeDir: fakeHome,
+			platform: 'darwin',
+			pathExists: (p) =>
+				p === '/fake/home/user/.gemini/antigravity/mcp_config.json',
+		}),
+		'/fake/home/user/.gemini/antigravity/mcp_config.json',
+	);
+	assert.strictEqual(
+		resolveTargetConfigPath('cursor', {
+			homeDir: fakeHome,
+			platform: 'darwin',
+			pathExists: (p) => p === '/fake/home/user/.cursor/mcp.json',
+		}),
+		'/fake/home/user/.cursor/mcp.json',
 	);
 
 	// Unsupported target throws
@@ -200,6 +259,51 @@ test('installMcpServer: dryRun mode does not modify disk and returns preview', (
 	assert.strictEqual(result.dryRun, true);
 	assert.strictEqual(fs.existsSync(targetConfig), false);
 	assert.ok(result.configJson.includes('apple-docs'));
+});
+
+test('installMcpServer: rejects symlink configPath and writes config + backup with 0600 mode', () => {
+	const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'apple-docs-sec-'));
+	try {
+		const realFile = path.join(tempDir, 'real.json');
+		fs.writeFileSync(realFile, '{"mcpServers":{}}\n');
+		const symlinkConfig = path.join(tempDir, 'mcp.json');
+		fs.symlinkSync(realFile, symlinkConfig);
+
+		assert.throws(
+			() =>
+				installMcpServer({
+					target: 'cursor',
+					configPath: symlinkConfig,
+				}),
+			/symlink/i,
+		);
+
+		// Dangling symlink must also be rejected
+		const danglingLink = path.join(tempDir, 'dangling.json');
+		fs.symlinkSync(path.join(tempDir, 'does-not-exist.json'), danglingLink);
+		assert.throws(
+			() =>
+				installMcpServer({
+					target: 'cursor',
+					configPath: danglingLink,
+				}),
+			/symlink/i,
+		);
+
+		// Regular config update writes both config and .bak atomically with 0600 mode
+		const result = installMcpServer({
+			target: 'cursor',
+			configPath: realFile,
+		});
+		assert.ok(result.backupPath);
+		assert.ok(fs.existsSync(result.backupPath));
+		if (process.platform !== 'win32') {
+			assert.strictEqual(fs.statSync(realFile).mode & 0o777, 0o600);
+			assert.strictEqual(fs.statSync(result.backupPath).mode & 0o777, 0o600);
+		}
+	} finally {
+		fs.rmSync(tempDir, { recursive: true, force: true });
+	}
 });
 
 test('runInstallerCli: --help prints usage and exits 0', async () => {

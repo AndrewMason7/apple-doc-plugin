@@ -1,3 +1,4 @@
+import re
 import unittest
 from pathlib import Path
 
@@ -78,13 +79,86 @@ class TestHermesManifest(unittest.TestCase):
         self.assertTrue((HERMES_DIR / "desktop" / "plugin.js").is_file())
         self.assertTrue((HERMES_DIR / "dashboard" / "plugin_api.py").is_file())
         self.assertTrue((HERMES_DIR / "dashboard" / "manifest.json").is_file())
-        self.assertTrue((HERMES_DIR / "skills" / "apple-docs" / "SKILL.md").is_file())
+
+        hermes_skill_dir = HERMES_DIR / "skills" / "apple-docs"
+        root_skill_dir = ROOT_DIR / "skills" / "apple-docs"
+        hermes_skill_path = hermes_skill_dir / "SKILL.md"
+        root_skill_path = root_skill_dir / "SKILL.md"
+
+        self.assertTrue(hermes_skill_path.is_file())
+        self.assertFalse(
+            hermes_skill_path.is_symlink(),
+            "hermes/skills/apple-docs/SKILL.md must be a real file, not a symlink",
+        )
+        hermes_skill_text = hermes_skill_path.read_text(encoding="utf-8")
         self.assertEqual(
-            (HERMES_DIR / "skills" / "apple-docs" / "SKILL.md").read_text(encoding="utf-8"),
-            (ROOT_DIR / "skills" / "apple-docs" / "SKILL.md").read_text(encoding="utf-8"),
+            hermes_skill_text,
+            root_skill_path.read_text(encoding="utf-8"),
             "hermes/skills/apple-docs/SKILL.md must stay in sync with root skills/apple-docs/SKILL.md",
         )
-        for excluded in ("plugin.json", "mcp_config.json", "package.json", "bin", "hermes_bridge.py"):
+
+        # Every relative (references/...) link in SKILL.md must exist inside hermes/skills/apple-docs/
+        # as a real file (no symlinks, no path escape) and match skills/apple-docs/references/* byte-for-byte.
+        hermes_refs_dir = hermes_skill_dir / "references"
+        root_refs_dir = root_skill_dir / "references"
+        self.assertTrue(hermes_refs_dir.is_dir(), "hermes/skills/apple-docs/references/ must exist")
+        self.assertFalse(
+            hermes_refs_dir.is_symlink(),
+            "hermes/skills/apple-docs/references/ must be a real directory, not a symlink",
+        )
+
+        linked_refs = sorted(
+            set(re.findall(r"\[[^\]]+\]\((references/[^)#\s]+)(?:#[^)]+)?\)", hermes_skill_text))
+        )
+        self.assertTrue(linked_refs, "hermes/skills/apple-docs/SKILL.md must link reference guides")
+        for expected in (
+            "references/modern-apis.md",
+            "references/migration.md",
+            "references/quick-starts.md",
+        ):
+            self.assertIn(expected, linked_refs)
+
+        hermes_skill_root_resolved = hermes_skill_dir.resolve()
+        for rel_ref in linked_refs:
+            hermes_ref_path = hermes_skill_dir / rel_ref
+            root_ref_path = root_skill_dir / rel_ref
+            self.assertTrue(
+                hermes_ref_path.resolve().is_relative_to(hermes_skill_root_resolved),
+                f"Reference link escapes hermes/skills/apple-docs/: {rel_ref}",
+            )
+            self.assertTrue(hermes_ref_path.is_file(), f"Missing Hermes skill reference: {rel_ref}")
+            self.assertFalse(
+                hermes_ref_path.is_symlink(),
+                f"Hermes skill reference must not be a symlink: {rel_ref}",
+            )
+            self.assertEqual(
+                hermes_ref_path.read_bytes(),
+                root_ref_path.read_bytes(),
+                f"Hermes skill reference out of sync with root: {rel_ref}",
+            )
+
+        # Also ensure every reference file in root skills/apple-docs/references/ is mirrored in hermes/
+        root_ref_files = sorted(p.name for p in root_refs_dir.iterdir() if p.is_file())
+        hermes_ref_files = sorted(p.name for p in hermes_refs_dir.iterdir() if p.is_file())
+        self.assertEqual(hermes_ref_files, root_ref_files)
+        for name in root_ref_files:
+            hermes_file = hermes_refs_dir / name
+            self.assertFalse(hermes_file.is_symlink(), f"Symlink forbidden in hermes/: {name}")
+            self.assertEqual(
+                hermes_file.read_bytes(),
+                (root_refs_dir / name).read_bytes(),
+                f"hermes/skills/apple-docs/references/{name} must match root byte-for-byte",
+            )
+
+        for excluded in (
+            "plugin.json",
+            "mcp_config.json",
+            "package.json",
+            "bin",
+            "agents",
+            "rules",
+            "hermes_bridge.py",
+        ):
             self.assertFalse(
                 (HERMES_DIR / excluded).exists(),
                 f"hermes/ subdir must exclude non-Hermes launcher artifact: {excluded}",

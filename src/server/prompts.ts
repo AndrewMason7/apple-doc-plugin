@@ -5,7 +5,21 @@ import {
 	McpError,
 	ErrorCode,
 } from '@modelcontextprotocol/sdk/types.js';
+import {
+	formatCodeFence,
+	stripInvisibleChars,
+} from '../apple-client/docc-formatter.js';
 import { logger } from './logger.js';
+
+const MAX_PROMPT_ARG_LENGTH = 65_536;
+
+interface PromptMessage {
+	role: 'user';
+	content: {
+		type: 'text';
+		text: string;
+	};
+}
 
 interface PromptDefinition {
 	name: string;
@@ -15,20 +29,24 @@ interface PromptDefinition {
 		description: string;
 		required: boolean;
 	}>;
-	buildMessages: (args: Record<string, string | undefined>) => Array<{
-		role: 'user';
-		content: {
-			type: 'text';
-			text: string;
-		};
-	}>;
+	buildLines: (args: Record<string, string>) => string[];
 }
+
+const buildUserMessage = (lines: string[]): PromptMessage[] => [
+	{
+		role: 'user',
+		content: {
+			type: 'text',
+			text: lines.join('\n'),
+		},
+	},
+];
 
 const PROMPT_DEFINITIONS: PromptDefinition[] = [
 	{
 		name: 'modernize-navigation',
 		description:
-			'Migrate legacy SwiftUI NavigationView to modern iOS 16+ NavigationStack or NavigationSplitView with type-safe NavigationPath and navigationDestination.',
+			'Migrate legacy SwiftUI NavigationView to modern NavigationStack or NavigationSplitView with type-safe NavigationPath and navigationDestination.',
 		arguments: [
 			{
 				name: 'code',
@@ -37,37 +55,23 @@ const PROMPT_DEFINITIONS: PromptDefinition[] = [
 				required: true,
 			},
 		],
-		buildMessages: (args) => {
-			const code = args.code || '';
-			return [
-				{
-					role: 'user',
-					content: {
-						type: 'text',
-						text: [
-							'You are an expert Apple platforms engineer specializing in modern SwiftUI.',
-							'Please refactor the following legacy SwiftUI code from deprecated `NavigationView` to modern `NavigationStack` or `NavigationSplitView` (iOS 16+).',
-							'',
-							'### Guidelines:',
-							'1. Replace `NavigationView` with `NavigationStack(path: $path)` for stack-based navigation or `NavigationSplitView` for multi-column layouts.',
-							'2. Replace `NavigationLink(destination: ...)` with `NavigationLink(value: ...)` paired with `.navigationDestination(for: DestinationType.self)`.',
-							'3. Ensure destinations are decoupled and data-driven with Hashable value models.',
-							'4. Preserve state, navigation titles (`.navigationTitle`), and toolbars (`.toolbar`).',
-							'',
-							'### Legacy Code:',
-							'```swift',
-							code,
-							'```',
-						].join('\n'),
-					},
-				},
-			];
-		},
+		buildLines: (args) => [
+			'You are an expert Apple platforms engineer specializing in modern SwiftUI and Swift 6.2.',
+			'Refactor the legacy SwiftUI code below from deprecated `NavigationView` to `NavigationStack` or `NavigationSplitView`, verifying signatures via `get_documentation`.',
+			'',
+			'### Guidelines:',
+			'1. Replace `NavigationView` with `NavigationStack(path: $path)` for stack navigation or `NavigationSplitView` for multi-column layouts.',
+			'2. Replace `NavigationLink(destination: ...)` with `NavigationLink(value: ...)` paired with `.navigationDestination(for: DestinationType.self)`.',
+			'3. Ensure destinations use Hashable value models and preserve `.navigationTitle` and `.toolbar` modifiers.',
+			'',
+			'### Legacy Code:',
+			formatCodeFence(args.code, 'swift'),
+		],
 	},
 	{
 		name: 'scaffold-swiftdata',
 		description:
-			'Scaffold a modern iOS 17+ SwiftData architecture including @Model classes, relationships, ModelContainer configuration, and SwiftUI @Query views.',
+			'Scaffold a Swift 6.2 SwiftData architecture including @Model classes, @Relationship rules, ModelContainer setup, and SwiftUI @Query / #Predicate views.',
 		arguments: [
 			{
 				name: 'entities',
@@ -76,37 +80,82 @@ const PROMPT_DEFINITIONS: PromptDefinition[] = [
 				required: true,
 			},
 		],
-		buildMessages: (args) => {
-			const entities = args.entities || '';
+		buildLines: (args) => [
+			'You are an expert Apple platforms engineer specializing in SwiftData and Swift 6.2 strict concurrency.',
+			'Verify SwiftData macros and types via `semantic_search` / `get_documentation` (framework: "SwiftData") and scaffold a production-ready persistence layer for the entities below.',
+			'',
+			'### Requirements:',
+			args.entities,
+			'',
+			'### Scaffolding Guidelines:',
+			'1. Define models using `@Model final class ...` with `@Attribute(.unique)` and explicit `@Relationship(deleteRule: ...)` where appropriate.',
+			'2. Configure `.modelContainer(for: ...)` on the SwiftUI `WindowGroup` or `@main App`.',
+			'3. Include a SwiftUI view demonstrating `@Query` with `#Predicate` filtering and `@Environment(\\.modelContext)`.',
+		],
+	},
+	{
+		name: 'scaffold-foundation-models',
+		description:
+			'Scaffold an on-device iOS 27.4 FoundationModels workflow using LanguageModelSession, @Generable structured output, @Guide constraints, and Tool calling.',
+		arguments: [
+			{
+				name: 'useCase',
+				description:
+					'Description of the on-device generative AI feature, structured output fields, and any local tools to expose',
+				required: true,
+			},
+		],
+		buildLines: (args) => [
+			'You are an expert Apple platforms engineer specializing in on-device intelligence with the `FoundationModels` framework (iOS 27.4).',
+			'First verify exact declarations using `semantic_search` and `get_documentation` scoped to `framework: "FoundationModels"` (`SystemLanguageModel`, `LanguageModelSession`, `@Generable`, `@Guide`, `Tool`), then scaffold the workflow below.',
+			'',
+			'### Feature Use Case:',
+			args.useCase,
+			'',
+			'### Implementation Guidelines:',
+			'1. Check model availability via `SystemLanguageModel.default.availability` with graceful fallback UI states.',
+			'2. Define type-safe outputs with `@Generable` structs/enums and `@Guide` field constraints rather than manual JSON parsing.',
+			'3. Drive generation from an `@Observable @MainActor` view model holding a `LanguageModelSession`.',
+		],
+	},
+	{
+		name: 'translate-idiom',
+		description:
+			'Translate a React, Web/CSS, or Android UI/state/storage pattern into idiomatic Swift 6.2 and SwiftUI grounded in Apple DocC.',
+		arguments: [
+			{
+				name: 'pattern',
+				description:
+					'The foreign framework hook, API, CSS rule, or architectural pattern (e.g. "useEffect cleanup", "SharedPreferences", "display: flex")',
+				required: true,
+			},
+			{
+				name: 'sourcePlatform',
+				description:
+					'Optional source ecosystem name (e.g. "React", "Web/CSS", "Android", "Flutter")',
+				required: false,
+			},
+		],
+		buildLines: (args) => {
+			const source =
+				args.sourcePlatform?.trim().replace(/\n+/g, ' ') ||
+				'React / Web / Android';
 			return [
-				{
-					role: 'user',
-					content: {
-						type: 'text',
-						text: [
-							'You are an expert Apple platforms engineer specializing in SwiftData and modern persistence architecture.',
-							'Please scaffold a clean, production-grade SwiftData implementation based on the requirements below.',
-							'',
-							'### Requirements:',
-							entities,
-							'',
-							'### Scaffolding Guidelines:',
-							'1. Define models using `@Model final class ...` (SwiftData requires classes).',
-							'2. Use `@Attribute(.unique)` where applicable for primary identifiers.',
-							'3. Use `@Relationship(deleteRule: ...)` for explicit cascade/nullify rules.',
-							'4. Configure `.modelContainer(for: ...)` on the SwiftUI `WindowGroup` or `@main App`.',
-							'5. Provide an example view demonstrating `@Query` with `#Predicate` filtering and sort descriptors.',
-							'6. Use Swift 6 strict concurrency best practices.',
-						].join('\n'),
-					},
-				},
+				`Translate the following ${source} pattern into idiomatic Swift 6.2 / SwiftUI on iOS 27.4:`,
+				'',
+				`Pattern: ${args.pattern}`,
+				'',
+				'### Grounding Protocol:',
+				'1. Query `semantic_search` with the foreign idiom or behavior so the cross-framework Idiom RRF layer surfaces candidate Apple SDK symbols.',
+				'2. Call `get_documentation` (`concise: true`) on the top Apple symbols to verify exact declarations and platform availability.',
+				'3. Explain the mental-model mapping (lifecycle, state invalidation, concurrency) and provide a concise, idiomatic Swift code example.',
 			];
 		},
 	},
 	{
 		name: 'audit-deprecation',
 		description:
-			'Audit Swift/SwiftUI/UIKit code for deprecated Apple platform APIs and suggest modern iOS 17+/18+ replacements with official documentation references.',
+			'Audit Swift/SwiftUI/UIKit/AppKit code for deprecated Apple platform APIs and recommend verified Swift 6.2 and iOS 27.4 replacements.',
 		arguments: [
 			{
 				name: 'code',
@@ -115,39 +164,23 @@ const PROMPT_DEFINITIONS: PromptDefinition[] = [
 				required: true,
 			},
 		],
-		buildMessages: (args) => {
-			const code = args.code || '';
-			return [
-				{
-					role: 'user',
-					content: {
-						type: 'text',
-						text: [
-							'You are an expert Apple platforms code reviewer and API modernization specialist.',
-							'Audit the following Swift source code for deprecated Apple platform APIs, outdated patterns, and recommend modern replacements.',
-							'',
-							'### Specific Anti-Patterns to Audit:',
-							'- `NavigationView` -> replace with `NavigationStack` / `NavigationSplitView`',
-							'- `ObservableObject` / `@Published` -> modernize to `@Observable` (Observation framework)',
-							'- Core Data boilerplate -> evaluate migration to `SwiftData`',
-							'- Completion handler closures -> refactor to `async`/`await` and `Task`',
-							'- Deprecated UIKit/AppKit components (e.g. `UIAlertView`, old collection views)',
-							'',
-							'### Target Code:',
-							'```swift',
-							code,
-							'```',
-							'',
-							'For each detected deprecation, provide:',
-							'1. Line/symbol identified',
-							'2. Deprecation version and reason',
-							'3. Recommended modern replacement symbol or pattern',
-							'4. Refactored code snippet',
-						].join('\n'),
-					},
-				},
-			];
-		},
+		buildLines: (args) => [
+			'You are an expert Apple platforms code reviewer and API modernization specialist.',
+			'Audit the Swift source code below for deprecated Apple platform APIs and legacy patterns, verifying every replacement via `semantic_search` and `get_documentation`.',
+			'',
+			'### Specific Anti-Patterns to Audit:',
+			'- `NavigationView` -> `NavigationStack` / `NavigationSplitView`',
+			'- `ObservableObject` / `@Published` / `@StateObject` -> `@Observable` / `@Bindable` / `@State` (`Observation`)',
+			'- Single-parameter `.onChange(of:) { newValue in }` -> two-parameter `{ oldValue, newValue in }` or zero-parameter `{ }`',
+			'- Core Data boilerplate -> `SwiftData` (`@Model`, `@Query`, `#Predicate`) where appropriate',
+			'- Completion handler closures / manual `DispatchQueue` -> Swift 6.2 `async`/`await`, `Task`, `@MainActor`',
+			'- Legacy `XCTestCase` unit assertions -> Swift `Testing` (`@Test`, `#expect`, `#require`)',
+			'',
+			'### Target Code:',
+			formatCodeFence(args.code, 'swift'),
+			'',
+			'For each finding, report the symbol, deprecation rationale, verified DocC replacement signature, and refactored snippet.',
+		],
 	},
 ];
 
@@ -168,22 +201,40 @@ export function registerPrompts(server: Server): void {
 
 		if (!definition) {
 			logger.warn(`Prompt not found: ${name}`);
-			throw new McpError(ErrorCode.InvalidRequest, `Unknown prompt: ${name}`);
+			throw new McpError(ErrorCode.InvalidParams, `Unknown prompt: ${name}`);
 		}
 
-		// Verify required arguments
-		for (const reqArg of definition.arguments) {
-			if (reqArg.required && !promptArgs[reqArg.name]) {
+		const sanitizedArgs: Record<string, string> = {};
+		for (const argSpec of definition.arguments) {
+			const rawValue = promptArgs[argSpec.name];
+			if (rawValue !== undefined && typeof rawValue !== 'string') {
 				throw new McpError(
 					ErrorCode.InvalidParams,
-					`Missing required prompt argument: "${reqArg.name}" for prompt "${name}"`,
+					`Prompt argument "${argSpec.name}" must be a string`,
 				);
 			}
+
+			if (rawValue && rawValue.length > MAX_PROMPT_ARG_LENGTH) {
+				throw new McpError(
+					ErrorCode.InvalidParams,
+					`Prompt argument "${argSpec.name}" exceeds maximum length of ${MAX_PROMPT_ARG_LENGTH} characters`,
+				);
+			}
+
+			const cleaned = rawValue ? stripInvisibleChars(rawValue) : '';
+			if (argSpec.required && !cleaned.trim()) {
+				throw new McpError(
+					ErrorCode.InvalidParams,
+					`Missing required prompt argument: "${argSpec.name}" for prompt "${name}"`,
+				);
+			}
+
+			sanitizedArgs[argSpec.name] = cleaned;
 		}
 
 		return {
 			description: definition.description,
-			messages: definition.buildMessages(promptArgs),
+			messages: buildUserMessage(definition.buildLines(sanitizedArgs)),
 		};
 	});
 }

@@ -14,6 +14,7 @@ import {
 	formatDiscussion,
 } from '../../apple-client/docc-formatter.js';
 import { resolveSymbol } from '../services/symbol-resolution.js';
+import { redactSensitiveText } from '../logger/redactor.js';
 
 const formatIdentifiers = (
 	identifiers: string[],
@@ -303,7 +304,10 @@ export const buildGetDocumentationHandler = (context: ServerContext) => {
 				};
 			}
 
-			const errorMsg = error instanceof Error ? error.message : String(error);
+			const errorMsg = redactSensitiveText(
+				error instanceof Error ? error.message : String(error),
+			);
+			const safePath = redactSensitiveText(path);
 			const suggestions = db?.findFuzzySuggestions(path, frameworkArg) ?? [];
 			return {
 				isError: true,
@@ -311,12 +315,12 @@ export const buildGetDocumentationHandler = (context: ServerContext) => {
 					{
 						type: 'text',
 						text: [
-							`UNRESOLVED: Failed to load documentation for "${path}": ${errorMsg}`,
+							`UNRESOLVED: Failed to load documentation for "${safePath}": ${errorMsg}`,
 							...formatFuzzySuggestions(suggestions),
 							'',
 							'**Suggestions:**',
-							`• Verify the symbol spelling or query using \`search_symbols({ "query": "${path}" })\``,
-							`• Try passing the framework explicitly: \`get_documentation({ "path": "${path}", "framework": "SwiftUI" })\``,
+							`• Verify the symbol spelling or query using \`search_symbols({ "query": "${safePath}" })\``,
+							`• Try passing the framework explicitly: \`get_documentation({ "path": "${safePath}", "framework": "SwiftUI" })\``,
 						].join('\n'),
 					},
 				],

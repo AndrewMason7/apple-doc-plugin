@@ -12,6 +12,7 @@ import {
 	buildVersionHandler,
 } from './handlers/version.js';
 import { logger } from './logger.js';
+import { redactSensitiveText } from './logger/redactor.js';
 
 type ToolDefinition = {
 	name: string;
@@ -23,6 +24,12 @@ type ToolDefinition = {
 };
 
 export const registerTools = (server: Server, context: ServerContext) => {
+	const discoverHandler = buildDiscoverHandler(context);
+	const getDocumentationHandler = buildGetDocumentationHandler(context);
+	const searchSymbolsHandler = buildSearchSymbolsHandler(context);
+	const versionHandler = buildVersionHandler(context);
+	const indexInfoHandler = buildIndexInfoHandler(context);
+
 	const toolDefinitions: ToolDefinition[] = [
 		{
 			name: 'discover_technologies',
@@ -46,7 +53,7 @@ export const registerTools = (server: Server, context: ServerContext) => {
 					},
 				},
 			},
-			handler: (args) => buildDiscoverHandler(context)(args),
+			handler: (args) => discoverHandler(args),
 		},
 		{
 			name: 'get_documentation',
@@ -76,7 +83,7 @@ export const registerTools = (server: Server, context: ServerContext) => {
 				},
 			},
 			handler: (args) =>
-				buildGetDocumentationHandler(context)(
+				getDocumentationHandler(
 					args as { path: string; framework?: string; concise?: boolean },
 				),
 		},
@@ -118,7 +125,7 @@ export const registerTools = (server: Server, context: ServerContext) => {
 				},
 			},
 			handler: (args) =>
-				buildSearchSymbolsHandler(context)({
+				searchSymbolsHandler({
 					...(args as {
 						framework?: string;
 						maxResults?: number;
@@ -167,7 +174,7 @@ export const registerTools = (server: Server, context: ServerContext) => {
 				},
 			},
 			handler: (args) =>
-				buildSearchSymbolsHandler(context)({
+				searchSymbolsHandler({
 					...(args as {
 						framework?: string;
 						maxResults?: number;
@@ -187,7 +194,7 @@ export const registerTools = (server: Server, context: ServerContext) => {
 				required: [],
 				properties: {},
 			},
-			handler: () => buildVersionHandler(context)(),
+			handler: () => versionHandler(),
 		},
 		{
 			name: 'index_info',
@@ -198,9 +205,11 @@ export const registerTools = (server: Server, context: ServerContext) => {
 				required: [],
 				properties: {},
 			},
-			handler: () => buildIndexInfoHandler(context)(),
+			handler: () => indexInfoHandler(),
 		},
 	];
+
+	const toolMap = new Map(toolDefinitions.map((entry) => [entry.name, entry]));
 
 	server.setRequestHandler(ListToolsRequestSchema, async () => ({
 		tools: toolDefinitions.map(({ name, description, inputSchema }) => ({
@@ -211,14 +220,15 @@ export const registerTools = (server: Server, context: ServerContext) => {
 	}));
 
 	server.setRequestHandler(CallToolRequestSchema, async (request) => {
-		const tool = toolDefinitions.find(
-			(entry) => entry.name === request.params.name,
-		);
+		const tool = toolMap.get(request.params.name);
 		if (!tool) {
 			return {
 				isError: true,
 				content: [
-					{ type: 'text', text: `Unknown tool: ${request.params.name}` },
+					{
+						type: 'text',
+						text: `Unknown tool: ${redactSensitiveText(request.params.name)}`,
+					},
 				],
 			};
 		}
@@ -227,12 +237,15 @@ export const registerTools = (server: Server, context: ServerContext) => {
 			return await tool.handler(request.params.arguments ?? {});
 		} catch (error) {
 			logger.error(`Error executing tool ${request.params.name}:`, error);
+			const safeMessage = redactSensitiveText(
+				error instanceof Error ? error.message : String(error),
+			);
 			return {
 				isError: true,
 				content: [
 					{
 						type: 'text',
-						text: `Error executing tool ${request.params.name}: ${error instanceof Error ? error.message : String(error)}`,
+						text: `Error executing tool ${request.params.name}: ${safeMessage}`,
 					},
 				],
 			};

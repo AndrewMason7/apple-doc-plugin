@@ -149,7 +149,6 @@ export class HybridSearchEngine {
 			`set APPLE_DOCS_EMBEDDING_DIMENSIONS=${storedWidth} to keep your existing vectors, or run npm run embed-index -- --force to re-embed at ${queryWidth}. ` +
 			'Skipping the semantic pass; results stay lexical until one of those is done.';
 		log.warn(warningMsg);
-		console.warn(warningMsg);
 	}
 
 	private reportModelMismatch(storedModel: string, queryModel: string): void {
@@ -169,8 +168,6 @@ export class HybridSearchEngine {
 		minSimilarity = 0.65,
 	): SemanticMatch[] {
 		this.db.assertNotReplaced();
-		const items = this.db.getSemanticItems(framework);
-		const matches: SemanticMatch[] = [];
 
 		let queryNormSq = 0.0;
 		for (let i = 0; i < queryVec.length; i++) {
@@ -179,25 +176,60 @@ export class HybridSearchEngine {
 		const queryNorm = Math.sqrt(queryNormSq);
 		if (queryNorm === 0) return [];
 
-		// Compare widths once, before any cosine work. A partial mismatch is
-		// still worth one line; a total mismatch means the pass cannot produce a
-		// single match, so skip it instead of scanning the corpus for nothing.
-		const widths = new Map<number, number>();
-		for (const item of items) {
-			const width = item.embedding.length;
-			widths.set(width, (widths.get(width) ?? 0) + 1);
-		}
-		const comparableCount = widths.get(queryVec.length) ?? 0;
-		const mismatchedCount = items.length - comparableCount;
-		if (mismatchedCount > 0) {
-			const storedWidth = Math.max(
-				...[...widths.keys()].filter((width) => width !== queryVec.length),
-			);
-			this.reportWidthMismatch(storedWidth, queryVec.length, mismatchedCount);
-		}
-		if (comparableCount === 0) return [];
+		// Check stored vector width cheaply (single-row read) before touching
+		// either sqlite-vec or the full in-memory vector cache.
+		const hasWidthProbe = typeof this.db.getStoredVectorWidth === 'function';
+		const storedWidth = hasWidthProbe
+			? this.db.getStoredVectorWidth()
+			: queryVec.length;
 
-		if (this.db.isVecAccelerated() && queryVec.length === 768) {
+		if (hasWidthProbe && storedWidth === null) {
+			return [];
+		}
+
+		if (
+			storedWidth !== null &&
+			storedWidth > 0 &&
+			storedWidth !== queryVec.length
+		) {
+			const hasMatchingWidth =
+				typeof this.db.hasVectorsOfWidth === 'function'
+					? this.db.hasVectorsOfWidth(queryVec.length)
+					: true;
+			if (!hasMatchingWidth) {
+				const mismatchedCount =
+					typeof this.db.getSemanticItemCount === 'function'
+						? this.db.getSemanticItemCount()
+						: 1;
+				this.reportWidthMismatch(
+					storedWidth,
+					queryVec.length,
+					Math.max(1, mismatchedCount),
+				);
+				return [];
+			}
+		}
+
+		// Native sqlite-vec ANN fast path: execute BEFORE ever calling
+		// getSemanticItems() so a 118k-vector corpus never loads 346 MB of BLOBs
+		// (+955 MB RSS) into JS heap only to discard them.
+		if (
+			this.db.isVecAccelerated() &&
+			queryVec.length === 768 &&
+			storedWidth === 768
+		) {
+			const observedMismatch =
+				typeof this.db.getObservedWidthMismatch === 'function'
+					? this.db.getObservedWidthMismatch(queryVec.length)
+					: null;
+			if (observedMismatch) {
+				this.reportWidthMismatch(
+					observedMismatch.storedWidth,
+					queryVec.length,
+					observedMismatch.count,
+				);
+			}
+
 			const fetchLimit = framework ? Math.max(limit * 20, 200) : limit * 2;
 			const nativeMatches = this.db.queryVectorNearest(
 				queryVec,
@@ -210,15 +242,34 @@ export class HybridSearchEngine {
 					.sort((a, b) => b.similarity - a.similarity)
 					.slice(0, limit)
 					.map((m) => ({ ...m, id: semanticSymbolId(m.id) }));
-				if (
-					filtered.length >= limit ||
-					(!framework && nativeMatches.length < fetchLimit) ||
-					(filtered.length > 0 && !framework)
-				) {
+				if (filtered.length >= limit || !framework) {
 					return filtered;
 				}
 			}
 		}
+
+		// Fallback: in-memory cosine scan when native sqlite-vec is unavailable,
+		// non-768 vectors are queried, or a framework-filtered ANN query under-filled.
+		const items = this.db.getSemanticItems(framework);
+		const matches: SemanticMatch[] = [];
+
+		// Compare widths once, before any cosine work. A partial mismatch is
+		// still worth one line; a total mismatch means the pass cannot produce a
+		// single match, so skip it instead of scanning the corpus for nothing.
+		const widths = new Map<number, number>();
+		for (const item of items) {
+			const width = item.embedding.length;
+			widths.set(width, (widths.get(width) ?? 0) + 1);
+		}
+		const comparableCount = widths.get(queryVec.length) ?? 0;
+		const mismatchedCount = items.length - comparableCount;
+		if (mismatchedCount > 0) {
+			const mismatchWidth = Math.max(
+				...[...widths.keys()].filter((width) => width !== queryVec.length),
+			);
+			this.reportWidthMismatch(mismatchWidth, queryVec.length, mismatchedCount);
+		}
+		if (comparableCount === 0) return [];
 
 		for (const item of items) {
 			if (item.embedding.length !== queryVec.length) continue;

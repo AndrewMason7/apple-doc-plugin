@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { AppleDevDocsClient } from '../apple-client.js';
 import { ServerState } from './state.js';
@@ -14,7 +14,7 @@ import {
 	findLocalVectorArtifact,
 	autoImportBundledVectors,
 } from './services/download-vectors.js';
-import { loadEnvironment } from './env.js';
+import { loadStartupEnvironment } from './env.js';
 import { logger } from './logger.js';
 
 const log = logger.child({ module: 'app' });
@@ -50,9 +50,11 @@ export const createServer = () => {
 		},
 	);
 
-	// Ensure .env is loaded if createServer is invoked directly
-	const projectEnv = join(__dirname, '../../.env');
-	loadEnvironment(projectEnv);
+	// Ensure .env is loaded if createServer is invoked directly, giving
+	// upgrade-safe PLUGIN_DATA/.env precedence over <projectRoot>/.env while
+	// preserving explicit host process.env values.
+	const projectRoot = resolve(__dirname, '../..');
+	loadStartupEnvironment(projectRoot);
 
 	const client = new AppleDevDocsClient();
 	const state = new ServerState();
