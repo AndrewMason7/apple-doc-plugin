@@ -234,10 +234,20 @@ def _has_gemini_api_key(services: Any) -> bool:
     if secrets is None or not callable(getattr(secrets, "get", None)):
         return False
     try:
-        val = secrets.get("GEMINI_API_KEY")
-        return bool(val and str(val).strip())
+        mod = _load_engine_module()
+        resolver = getattr(mod, "resolve_gemini_api_key", None)
+        if callable(resolver):
+            return bool(resolver(secrets))
     except Exception:
-        return False
+        pass
+    for env_name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        try:
+            val = secrets.get(env_name)
+            if val and str(val).strip():
+                return True
+        except Exception:
+            continue
+    return False
 
 
 def get_status(*, services: Any = None) -> dict[str, Any]:

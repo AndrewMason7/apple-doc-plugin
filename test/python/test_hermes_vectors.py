@@ -283,6 +283,57 @@ class TestHermesDenseVectors(unittest.TestCase):
         finally:
             fake.dispose()
 
+    def test_google_api_key_fallback_detected_and_used_for_hybrid_768d(self):
+        with tempfile.TemporaryDirectory() as tmp_s, tempfile.TemporaryDirectory() as cache_s:
+            tmp = Path(tmp_s)
+            cache_dir = Path(cache_s)
+            gz_bytes, expected_sha = _build_fixture_vector_gz(tmp)
+            http = _RangeAndGeminiHttp(gz_bytes, _make_vec(0))
+
+            # Only GOOGLE_API_KEY set (GEMINI_API_KEY whitespace/empty)
+            fake = FakeServices(
+                http=http,
+                secrets={"GEMINI_API_KEY": "   ", "GOOGLE_API_KEY": "AIzaGoogleFallbackKey777"},
+            )
+            services = fake.to_services()
+            eng = AppleDocsNativeEngine(root_dir=HERMES_DIR, data_dir=cache_dir)
+            try:
+                eng.hydrate_vectors(
+                    http_service=services.http,
+                    policy_service=services.policy,
+                    data_dir=cache_dir,
+                    expected_sha256=expected_sha,
+                    chunk_bytes=512,
+                )
+                search = eng.semantic_search_data(
+                    "stop modal swipe closing",
+                    max_results=5,
+                    http_service=services.http,
+                    policy_service=services.policy,
+                    secrets_service=services.secrets,
+                    data_dir=cache_dir,
+                )
+                self.assertEqual(search["mode"], "hybrid-768d-rrf")
+                gemini_calls = [c for c in http.calls if "generativelanguage.googleapis.com" in c["url"]]
+                self.assertEqual(len(gemini_calls), 1)
+                self.assertEqual(gemini_calls[0]["headers"].get("x-goog-api-key"), "AIzaGoogleFallbackKey777")
+
+                api_path = HERMES_DIR / "dashboard" / "plugin_api.py"
+                spec = importlib.util.spec_from_file_location("test_apple_docs_google_fallback_api", str(api_path))
+                assert spec is not None and spec.loader is not None
+                api = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(api)
+                st = api.get_status(services=services)
+                self.assertTrue(st["hasGeminiKey"])
+            finally:
+                eng.close()
+                fake.dispose()
+
+        # Verify plugin.yaml declares both GEMINI_API_KEY and GOOGLE_API_KEY in optional_env
+        yaml_text = (HERMES_DIR / "plugin.yaml").read_text(encoding="utf-8")
+        self.assertIn("name: GEMINI_API_KEY", yaml_text)
+        self.assertIn("name: GOOGLE_API_KEY", yaml_text)
+
 
 if __name__ == "__main__":
     unittest.main()

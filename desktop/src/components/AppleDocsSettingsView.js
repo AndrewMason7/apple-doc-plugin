@@ -47,6 +47,52 @@ import {
 	safeOpenPane,
 } from '../services/host-bridge.js';
 
+export function resolveGeminiKeyStatus({ apiLive, activeStats, polled }) {
+	const raw =
+		typeof polled?.hasGeminiKey === 'boolean'
+			? polled.hasGeminiKey
+			: typeof activeStats?.hasGeminiKey === 'boolean'
+				? activeStats.hasGeminiKey
+				: null;
+	if (raw === true) {
+		return {
+			state: 'detected',
+			hasGeminiKey: true,
+			tone: 'good',
+			label:
+				'GEMINI_API_KEY / GOOGLE_API_KEY detected in Hermes profile secrets',
+			copyText: '/apple-docs vectors',
+		};
+	}
+	if (raw === false) {
+		return {
+			state: 'missing',
+			hasGeminiKey: false,
+			tone: 'muted',
+			label:
+				'GEMINI_API_KEY (or GOOGLE_API_KEY) not set in Hermes profile (offline FTS5 + Idiom RRF remains active)',
+			copyText: '/apple-docs vectors',
+		};
+	}
+	if (apiLive) {
+		return {
+			state: 'stale-backend',
+			hasGeminiKey: false,
+			tone: 'warn',
+			label:
+				'Plugin backend updated — run hermes gateway restart to detect GEMINI_API_KEY',
+			copyText: 'hermes gateway restart',
+		};
+	}
+	return {
+		state: 'offline',
+		hasGeminiKey: false,
+		tone: 'muted',
+		label: 'Connect to a live Hermes gateway to verify GEMINI_API_KEY status',
+		copyText: '/apple-docs vectors',
+	};
+}
+
 function StatTile({ value, label }) {
 	return jsxs('div', {
 		className:
@@ -135,9 +181,12 @@ export function AppleDocsSettingsView({ ctx }) {
 			activeStats.semanticItemCount ??
 			0,
 	);
-	const hasGeminiKey = Boolean(
-		polled?.hasGeminiKey ?? activeStats.hasGeminiKey ?? false,
-	);
+	const geminiKeyStatus = resolveGeminiKeyStatus({
+		apiLive,
+		activeStats,
+		polled,
+	});
+	const hasGeminiKey = geminiKeyStatus.hasGeminiKey;
 	const releaseSizeMb = Number(activeStats.vectorReleaseSizeMb || 261.2);
 	const symbolCount = activeStats.symbolCount || FALLBACK_STATS.symbolCount;
 	const frameworkCount =
@@ -383,18 +432,16 @@ export function AppleDocsSettingsView({ ctx }) {
 										className: 'flex items-center gap-1.5 min-w-0',
 										children: [
 											jsx(StatusDot, {
-												tone: hasGeminiKey ? 'good' : 'muted',
+												tone: geminiKeyStatus.tone,
 											}),
 											jsx('span', {
 												className: 'text-[11px] text-(--ui-text-secondary)',
-												children: hasGeminiKey
-													? 'GEMINI_API_KEY detected in Hermes profile secrets'
-													: 'GEMINI_API_KEY not set in Hermes profile (offline FTS5 + Idiom RRF remains active)',
+												children: geminiKeyStatus.label,
 											}),
 										],
 									}),
 									jsx(CopyButton, {
-										text: '/apple-docs vectors',
+										text: geminiKeyStatus.copyText,
 									}),
 								],
 							}),

@@ -126,3 +126,49 @@ test('AppleDocsSidePane renders borderless minimalist chrome, pill filters, and 
 	const statusEl = AppleDocsStatusChip({ ctx: {} });
 	assert.ok(statusEl && statusEl.props);
 });
+
+test('resolveGeminiKeyStatus distinguishes detected, missing, stale backend, and offline', async () => {
+	const { resolveGeminiKeyStatus } =
+		await import('../../desktop/src/components/AppleDocsSettingsView.js');
+
+	assert.equal(typeof resolveGeminiKeyStatus, 'function');
+
+	const detected = resolveGeminiKeyStatus({
+		apiLive: true,
+		activeStats: { hasGeminiKey: true },
+		polled: null,
+	});
+	assert.equal(detected.state, 'detected');
+	assert.equal(detected.hasGeminiKey, true);
+	assert.equal(detected.tone, 'good');
+
+	const missing = resolveGeminiKeyStatus({
+		apiLive: true,
+		activeStats: { hasGeminiKey: false },
+		polled: null,
+	});
+	assert.equal(missing.state, 'missing');
+	assert.equal(missing.hasGeminiKey, false);
+	assert.equal(missing.tone, 'muted');
+
+	const stale = resolveGeminiKeyStatus({
+		apiLive: true,
+		activeStats: { symbolCount: 118255, semanticItemCount: 118255 },
+		polled: null,
+	});
+	assert.equal(stale.state, 'stale-backend');
+	assert.equal(stale.hasGeminiKey, false);
+	assert.equal(stale.tone, 'warn');
+	assert.ok(
+		stale.label.includes('hermes gateway restart'),
+		'Stale backend must tell user to restart gateway instead of blaming missing key',
+	);
+
+	const offline = resolveGeminiKeyStatus({
+		apiLive: false,
+		activeStats: { symbolCount: 118255 },
+		polled: null,
+	});
+	assert.equal(offline.state, 'offline');
+	assert.equal(offline.hasGeminiKey, false);
+});

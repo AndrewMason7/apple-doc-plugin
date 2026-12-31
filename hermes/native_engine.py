@@ -66,6 +66,21 @@ _ALLOWED_VECTOR_DOWNLOAD_HOSTS = frozenset({
 GEMINI_EMBED_URL = (
     "https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-2:embedContent"
 )
+GEMINI_API_KEY_ENVS: Tuple[str, ...] = ("GEMINI_API_KEY", "GOOGLE_API_KEY")
+
+
+def resolve_gemini_api_key(secrets_service: Any) -> Optional[str]:
+    """Return the first non-empty declared Gemini/Google API key from Hermes SecretsReader."""
+    if secrets_service is None or not callable(getattr(secrets_service, "get", None)):
+        return None
+    for env_name in GEMINI_API_KEY_ENVS:
+        try:
+            raw = secrets_service.get(env_name)
+        except Exception:
+            continue
+        if raw and str(raw).strip():
+            return str(raw).strip()
+    return None
 _STRUCT_768F = struct.Struct(f"<{VECTOR_DIMENSIONS}f")
 _STRUCT_64F = struct.Struct(f"<{VECTOR_MRL_COARSE_DIMS}f")
 # Frameworks with fewer symbols than this are cross-reference targets (a SwiftUI
@@ -2231,13 +2246,8 @@ class AppleDocsNativeEngine:
         """Embed query with gemini-embedding-2 (768-d) via Hermes HttpService + SecretsReader."""
         if http_service is None or not callable(getattr(http_service, "request", None)):
             return None
-        if secrets_service is None or not callable(getattr(secrets_service, "get", None)):
-            return None
-        try:
-            api_key = secrets_service.get("GEMINI_API_KEY")
-        except Exception:
-            api_key = None
-        if not api_key or not str(api_key).strip():
+        api_key = resolve_gemini_api_key(secrets_service)
+        if not api_key:
             return None
 
         if policy_service is not None:

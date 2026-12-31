@@ -11,6 +11,7 @@ from .native_engine import (
     CROSS_FRAMEWORK_IDIOMS,
     get_native_engine,
     redact_text_with_service,
+    resolve_gemini_api_key,
 )
 
 commands_plugin = Plugin()
@@ -115,16 +116,11 @@ def run_slash_query(raw_args: str = "", *, services: Any = None) -> str:
                 data_dir=data_dir,
                 force=force_flag,
             )
-            has_key = False
-            if secrets is not None and callable(getattr(secrets, "get", None)):
-                try:
-                    has_key = bool(secrets.get("GEMINI_API_KEY"))
-                except Exception:
-                    has_key = False
+            has_key = bool(resolve_gemini_api_key(secrets))
             key_note = (
-                "`GEMINI_API_KEY` detected — `hybrid-768d-rrf` active."
+                "Gemini API key detected (`GEMINI_API_KEY` / `GOOGLE_API_KEY`) — `hybrid-768d-rrf` active."
                 if has_key
-                else "Set `GEMINI_API_KEY` in your Hermes profile secrets to enable live 768-d query embedding."
+                else "Set `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) in your Hermes profile secrets to enable live 768-d query embedding."
             )
             msg = (
                 f"✓ Hydrated **{res['totalVectors']:,}** 768-d `gemini-embedding-2` vectors into `plugin-data/apple-docs.db`.\n"

@@ -34,6 +34,9 @@ optional_env:
   - name: GEMINI_API_KEY
     description: 'Optional Google Gemini API key for 768-d gemini-embedding-2 query vectors when dense vectors are hydrated.'
     password: true
+  - name: GOOGLE_API_KEY
+    description: 'Optional fallback Google API key used when GEMINI_API_KEY is unset for 768-d gemini-embedding-2 query vectors.'
+    password: true
 provides_tools:
   - discover_technologies
   - get_documentation
