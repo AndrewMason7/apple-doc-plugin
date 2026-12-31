@@ -25,6 +25,7 @@ const MODULE_ORDER = [
 	'desktop/src/services/semantic-config-service.js',
 	'desktop/src/hooks/useDebouncedValue.js',
 	'desktop/src/components/GlyphSpinner.js',
+	'desktop/src/components/AppleDocsBrandMark.js',
 	'desktop/src/components/SymbolInspectorDetail.js',
 	'desktop/src/components/InlineAppleDocCard.js',
 	'desktop/src/components/semantic/SemanticStatusBanner.js',

@@ -22,6 +22,7 @@ import {
 	TOP_FRAMEWORK_PILLS,
 } from '../../data/constants.js';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue.js';
+import { AppleDocsBrandMark } from '../../components/AppleDocsBrandMark.js';
 import { SymbolInspectorDetail } from '../../components/SymbolInspectorDetail.js';
 import {
 	fetchPluginDoc,
@@ -100,15 +101,14 @@ export function AppleDocsSidePane({ ctx }) {
 					'px-3 py-2.5 border-b border-(--ui-stroke-secondary) flex items-center justify-between gap-2 shrink-0 bg-(--ui-bg-primary)',
 				children: [
 					jsxs('div', {
-						className: 'flex items-center gap-1.5 min-w-0',
+						className: 'flex items-center gap-2 min-w-0',
 						children: [
-							jsx(Codicon, {
-								name: 'book',
-								className: 'text-(--ui-accent) text-sm shrink-0',
+							jsx(AppleDocsBrandMark, {
+								size: 18,
 							}),
 							jsx('span', {
 								className: 'text-xs font-semibold truncate',
-								children: ' Apple Docs',
+								children: 'Apple Docs',
 							}),
 						],
 					}),

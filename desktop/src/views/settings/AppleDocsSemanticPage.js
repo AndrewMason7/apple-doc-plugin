@@ -6,6 +6,7 @@ import { jsx, jsxs } from 'react/jsx-runtime';
 import { Badge, Button, Codicon, ScrollArea } from '@hermes/plugin-sdk';
 import { STUDIO_ROUTE } from '../../data/constants.js';
 import { safeHaptic, safeNavigate } from '../../services/host-bridge.js';
+import { AppleDocsBrandMark } from '../../components/AppleDocsBrandMark.js';
 import { SemanticConfigView } from '../../components/SemanticConfigView.js';
 
 export function AppleDocsSemanticPage({ ctx, inSettings = false }) {
@@ -71,6 +72,9 @@ export function AppleDocsSemanticPage({ ctx, inSettings = false }) {
 												gap: '8px',
 											},
 											children: [
+												jsx(AppleDocsBrandMark, {
+													size: 24,
+												}),
 												jsx('h1', {
 													style: {
 														margin: 0,

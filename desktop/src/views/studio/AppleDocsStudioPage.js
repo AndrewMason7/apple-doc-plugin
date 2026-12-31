@@ -24,6 +24,7 @@ import {
 import { PLUGIN_ID, TOP_FRAMEWORK_PILLS } from '../../data/constants.js';
 import { FALLBACK_IDIOMS, FALLBACK_STATS } from '../../data/fallbacks.js';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue.js';
+import { AppleDocsBrandMark } from '../../components/AppleDocsBrandMark.js';
 import { SymbolInspectorDetail } from '../../components/SymbolInspectorDetail.js';
 import { SemanticConfigView } from '../../components/SemanticConfigView.js';
 import { CompactCompilerLab } from '../panes/AppleDocsCompilerPane.js';
@@ -154,9 +155,8 @@ export function AppleDocsStudioPage({ ctx }) {
 					jsxs('div', {
 						className: 'flex items-center gap-3 min-w-0',
 						children: [
-							jsx(Codicon, {
-								name: 'book',
-								className: 'text-(--ui-accent) text-lg shrink-0',
+							jsx(AppleDocsBrandMark, {
+								size: 30,
 							}),
 							jsxs('div', {
 								className: 'min-w-0',
