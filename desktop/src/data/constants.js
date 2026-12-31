@@ -4,7 +4,8 @@
 
 export const PLUGIN_ID = 'apple-doc-plugin';
 export const STUDIO_ROUTE = '/apple-docs';
-export const SEMANTIC_ROUTE = '/apple-docs/semantic';
+export const SEMANTIC_ROUTE =
+	'/settings?tab=plugins&plugin=apple-doc-plugin&ppage=semantic-search';
 
 export const TOP_FRAMEWORK_PILLS = [
 	'',

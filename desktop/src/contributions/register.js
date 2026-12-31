@@ -5,7 +5,6 @@
 import {
 	PALETTE_AREA,
 	PANES_AREA,
-	ROUTES_AREA,
 	SETTINGS_PLUGINS_AREA,
 	STATUSBAR_AREAS,
 	TRANSCRIPT_DIRECTIVE_AREA,
@@ -103,12 +102,6 @@ export function buildContributions(ctx) {
 	const hasSettingsPageApi = typeof ctx?.registerSettingsPage === 'function';
 
 	const entries = [
-		{
-			id: 'semantic-route',
-			area: ROUTES_AREA,
-			data: { path: SEMANTIC_ROUTE },
-			render: () => jsx(AppleDocsSemanticPage, { ctx }),
-		},
 		...(hasSettingsPageApi
 			? []
 			: [
@@ -127,26 +120,21 @@ export function buildContributions(ctx) {
 			data: {
 				placement: 'right',
 				width: '380px',
-				dock: {
-					pane: 'workspace',
-					pos: 'right',
-				},
+				collapsible: true,
 			},
 			render: () => jsx(AppleDocsSidePane, { ctx }),
 		},
 		{
-			// Second pane: keeps Close as a dismiss instead of disabling the
-			// entire plugin when the user closes one pane.
+			// Second pane stacks as a tab in the same right column (no separate
+			// `dock` edge split) and keeps Close as a dismiss instead of
+			// disabling the entire plugin.
 			id: 'compiler-pane',
 			area: PANES_AREA,
 			title: 'Apple Docs: Xcode Errors',
 			data: {
 				placement: 'right',
-				width: '360px',
-				dock: {
-					pane: 'workspace',
-					pos: 'right',
-				},
+				width: '380px',
+				collapsible: true,
 			},
 			render: () => jsx(AppleDocsCompilerPane, { ctx }),
 		},

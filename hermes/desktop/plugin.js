@@ -63,7 +63,8 @@ import {
 
 const PLUGIN_ID = 'apple-doc-plugin';
 const STUDIO_ROUTE = '/apple-docs';
-const SEMANTIC_ROUTE = '/apple-docs/semantic';
+const SEMANTIC_ROUTE =
+	'/settings?tab=plugins&plugin=apple-doc-plugin&ppage=semantic-search';
 
 const TOP_FRAMEWORK_PILLS = [
 	'',
@@ -3744,7 +3745,8 @@ function CompactCompilerLab({
 											}),
 											reasonText
 												? jsx('p', {
-														className: 'text-[10px] text-(--ui-text-tertiary)',
+														className:
+															'text-[10px] text-(--ui-text-tertiary) break-words whitespace-normal',
 														children: reasonText,
 													})
 												: null,
@@ -3780,7 +3782,7 @@ function CompactCompilerLab({
 											f.fixSnippet
 												? jsx('pre', {
 														className:
-															'rounded bg-(--ui-bg-input)/50 p-1.5 text-[9px] font-mono text-(--ui-text-secondary) overflow-x-auto',
+															'rounded bg-(--ui-bg-input)/50 p-1.5 text-[9px] font-mono text-(--ui-text-secondary) whitespace-pre-wrap break-words overflow-x-auto',
 														children: f.fixSnippet,
 													})
 												: null,
@@ -4337,12 +4339,6 @@ function buildContributions(ctx) {
 	const hasSettingsPageApi = typeof ctx?.registerSettingsPage === 'function';
 
 	const entries = [
-		{
-			id: 'semantic-route',
-			area: ROUTES_AREA,
-			data: { path: SEMANTIC_ROUTE },
-			render: () => jsx(AppleDocsSemanticPage, { ctx }),
-		},
 		...(hasSettingsPageApi
 			? []
 			: [
@@ -4361,26 +4357,21 @@ function buildContributions(ctx) {
 			data: {
 				placement: 'right',
 				width: '380px',
-				dock: {
-					pane: 'workspace',
-					pos: 'right',
-				},
+				collapsible: true,
 			},
 			render: () => jsx(AppleDocsSidePane, { ctx }),
 		},
 		{
-			// Second pane: keeps Close as a dismiss instead of disabling the
-			// entire plugin when the user closes one pane.
+			// Second pane stacks as a tab in the same right column (no separate
+			// `dock` edge split) and keeps Close as a dismiss instead of
+			// disabling the entire plugin.
 			id: 'compiler-pane',
 			area: PANES_AREA,
 			title: 'Apple Docs: Xcode Errors',
 			data: {
 				placement: 'right',
-				width: '360px',
-				dock: {
-					pane: 'workspace',
-					pos: 'right',
-				},
+				width: '380px',
+				collapsible: true,
 			},
 			render: () => jsx(AppleDocsCompilerPane, { ctx }),
 		},

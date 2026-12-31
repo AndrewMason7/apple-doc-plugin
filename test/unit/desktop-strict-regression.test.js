@@ -489,7 +489,11 @@ test('Strict Regression: runtime register(ctx) produces identical contribution d
 		origMod.default.register(createCtx(origRegistered));
 		newMod.default.register(createCtx(newRegistered));
 
-		const RETIRED_CONTRIBUTION_IDS = new Set(['studio-route', 'sidebar-nav']);
+		const RETIRED_CONTRIBUTION_IDS = new Set([
+			'studio-route',
+			'sidebar-nav',
+			'semantic-route',
+		]);
 		for (const retiredId of RETIRED_CONTRIBUTION_IDS) {
 			assert.equal(
 				newRegistered.find((c) => c.id === retiredId),
@@ -522,6 +526,12 @@ test('Strict Regression: runtime register(ctx) produces identical contribution d
 				assert.ok(curr.data, `Contribution ${curr.id} missing data`);
 				for (const [key, val] of Object.entries(orig.data)) {
 					if (typeof val !== 'function') {
+						if (
+							(curr.id === 'inspector-pane' || curr.id === 'compiler-pane') &&
+							(key === 'dock' || key === 'width')
+						) {
+							continue;
+						}
 						if (curr.id === 'palette-demo' && key === 'keywords') {
 							assert.ok(
 								Array.isArray(curr.data.keywords) &&
@@ -541,10 +551,13 @@ test('Strict Regression: runtime register(ctx) produces identical contribution d
 			}
 		}
 
-		// Verify semantic search contributions
+		// Verify semantic search contributions live strictly in Settings -> Plugins
 		const semanticRoute = newRegistered.find((c) => c.id === 'semantic-route');
-		assert.ok(semanticRoute, 'Must register semantic-route');
-		assert.equal(semanticRoute.data?.path, '/apple-docs/semantic');
+		assert.equal(
+			semanticRoute,
+			undefined,
+			'Standalone semantic-route must not paint over chat',
+		);
 
 		const semanticSettings = newRegistered.find(
 			(c) => c.id === 'semantic-settings',

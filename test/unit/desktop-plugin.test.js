@@ -269,7 +269,7 @@ test('desktop/plugin.js registers valid HermesPlugin contributions and scoped pa
 
 	const dispose = plugin.register(mockCtx);
 	assert.equal(typeof dispose, 'function');
-	assert.equal(registered.length, 10);
+	assert.equal(registered.length, 9);
 	assert.ok(
 		i18nBundles && i18nBundles.en && i18nBundles.ar,
 		'Plugin must register en and ar i18n bundles',

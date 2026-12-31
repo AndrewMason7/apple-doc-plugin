@@ -367,8 +367,15 @@ test('Semantic Config: contributions registration and settings page hooks', asyn
 	);
 
 	const route = sink.find((c) => c.id === 'semantic-route');
-	assert.ok(route, 'semantic-route must be registered');
-	assert.equal(route.data?.path, SEMANTIC_ROUTE);
+	assert.equal(
+		route,
+		undefined,
+		'standalone semantic-route must not paint over chat; settings lives in Settings -> Plugins',
+	);
+	assert.equal(
+		SEMANTIC_ROUTE,
+		'/settings?tab=plugins&plugin=apple-doc-plugin&ppage=semantic-search',
+	);
 
 	const palette = sink.find((c) => c.id === 'palette-semantic-config');
 	assert.ok(palette, 'palette-semantic-config must be registered');

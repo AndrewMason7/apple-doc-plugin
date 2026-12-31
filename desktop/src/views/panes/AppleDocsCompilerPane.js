@@ -285,7 +285,8 @@ export function CompactCompilerLab({
 											}),
 											reasonText
 												? jsx('p', {
-														className: 'text-[10px] text-(--ui-text-tertiary)',
+														className:
+															'text-[10px] text-(--ui-text-tertiary) break-words whitespace-normal',
 														children: reasonText,
 													})
 												: null,
@@ -321,7 +322,7 @@ export function CompactCompilerLab({
 											f.fixSnippet
 												? jsx('pre', {
 														className:
-															'rounded bg-(--ui-bg-input)/50 p-1.5 text-[9px] font-mono text-(--ui-text-secondary) overflow-x-auto',
+															'rounded bg-(--ui-bg-input)/50 p-1.5 text-[9px] font-mono text-(--ui-text-secondary) whitespace-pre-wrap break-words overflow-x-auto',
 														children: f.fixSnippet,
 													})
 												: null,
